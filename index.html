@@ -50,6 +50,9 @@
   #hSail { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
   #hHelm { position: absolute; top: -3px; width: 4px; height: 12px; margin-left: -2px; background: var(--warn); border-radius: 2px; }
   .helmbar { overflow: visible; }
+  #helm .btn.act { font-size: 13px; min-width: 84px; }
+  #prompt { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); padding: 6px 12px; font-size: 13px; display: none; white-space: nowrap; }
+  #prompt.show { display: block; }
 
   #help { position: fixed; right: 12px; top: 120px; width: 280px; padding: 14px; font-size: 13px; line-height: 1.5; display: none; }
   body.help-open #help { display: block; }
@@ -127,14 +130,16 @@
 </div>
 
 <div id="help" class="glass">
-  <p><b>Helm:</b> hold <kbd>A</kbd> / <kbd>D</kbd> or the arrow buttons to put the tiller over. It centres when you let go.</p>
-  <p><b>Sails:</b> <kbd>W</kbd> trims in for more power, <kbd>S</kbd> eases and spills wind. Sails trim themselves to the wind; you can't sail closer than about 30° to it.</p>
+  <p><b>Helm:</b> you start at the wheel. Hold <kbd>A</kbd> / <kbd>D</kbd> or the arrow buttons to steer; it centres when you let go.</p>
+  <p><b>On foot:</b> <kbd>E</kbd> or the Helm button lets go of the wheel. Walk with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> (on touch: + forward, − back, arrows sideways), <kbd>Shift</kbd> to run, <kbd>Space</kbd> or ⤒ to jump. Jump the rail to go swimming, swim or wade ashore, and press <kbd>E</kbd> beside the ship to climb back aboard. Walk to the wheel and press <kbd>E</kbd> to take it again. Let go of the wheel and the rudder centres.</p>
+  <p><b>Sails (at the helm):</b> <kbd>W</kbd> trims in for more power, <kbd>S</kbd> eases and spills wind. Sails trim themselves to the wind; you can't sail closer than about 30° to it.</p>
   <p><b>Camera:</b> drag to orbit, scroll or pinch to zoom.</p>
   <p><b>Island:</b> switch it on under Water. Waves grow and steepen as the floor shelves, then break into surf on the beach. Keep your keel off the sand: the ship runs aground.</p>
-  <p>Ship, palms and rocks: Pirate Kit by Kenney (kenney.nl), CC0. Caustics traced the way Evan Wallace's WebGL Water does it.</p>
+  <p>Ship, palms and rocks: Pirate Kit by Kenney (kenney.nl), CC0. Caustics traced the way Evan Wallace's WebGL Water does it. Character: RobotExpressive by Quaternius, CC0.</p>
   <p>The sea is a JONSWAP wind-wave spectrum plus a swell, summed with FFTs. Big rolling waves are added on top. Whitecaps form wherever the combined surface folds, and the hull pushes up its own bow wave and wake.</p>
 </div>
 
+<div id="prompt" class="glass"></div>
 <div id="helm" class="glass">
   <button class="btn" data-hold="left" aria-label="Steer to port">◀</button>
   <div class="gauge">
@@ -144,6 +149,8 @@
   <button class="btn" data-hold="right" aria-label="Steer to starboard">▶</button>
   <button class="btn" data-hold="ease" aria-label="Ease sails">−</button>
   <button class="btn" data-hold="trim" aria-label="Trim sails">+</button>
+  <button class="btn" data-hold="jump" aria-label="Jump">⤒</button>
+  <button class="btn act" id="actBtn" aria-label="Take or leave the helm">Helm</button>
 </div>
 
 <script type="module" src="./js/main.js"></script>

@@ -17,6 +17,7 @@ export const SPECS = {
     length: 8.6, beam: 2.7, depth: 0.42, sheer: 0.78, sheerRise: 0.32,
     keel: { x: [-0.55, 0.45], y: [-1.55, -0.5], t: 0.06 },
     comY: -1.0, sailArea: 34, ce: [0.25, 4.2], rudder: { x: -4.4, y: -0.6, area: 0.45 },
+    helm: [-3.4, 0],
     roll: 0.95, yaw: 5.0, pitch: 5.2,
   },
   // Sized to Kenney's CC0 pirate ship model at 1.5 m per model unit.
@@ -24,6 +25,7 @@ export const SPECS = {
     length: 16.5, beam: 6.2, depth: 1.5, sheer: 2.1, sheerRise: 1.4,
     keel: { x: [-6.5, 5.5], y: [-2.1, -1.2], t: 0.25 },
     comY: -1.5, sailArea: 320, ce: [0.4, 8.0], rudder: { x: -8.4, y: -1.2, area: 2.2 },
+    helm: [-5.4, 0], // where the helmsman stands, in the drawn ship's frame
     roll: 4.0, yaw: 22, pitch: 23,
   },
 };

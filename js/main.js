@@ -10,6 +10,7 @@ import { Caustics } from './caustics.js';
 import { Bathymetry, OPEN_OCEAN } from './bathy.js';
 import { BoatPhysics } from './boatphys.js';
 import { BoatView } from './boat.js';
+import { Player } from './player.js';
 import { SPECS } from './boatphys.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -143,6 +144,21 @@ const phys = new BoatPhysics(ocean, spec);
 const boat = new BoatView(phys, model);
 scene.add(boat.group);
 if (model) { controls.minDistance = 14; camera.position.set(-40, 13, 26); }
+
+// The player character: Quaternius' CC0 robot, with walk, run, jump and idle.
+async function loadCharacter() {
+  try {
+    const dir = './assets/characters/';
+    const json = await (await fetch(dir + 'robot-expressive.gltf.json')).json();
+    const gltf = await new GLTFLoader().parseAsync(gltfJsonToGlb(json), dir);
+    return { scene: gltf.scene, animations: gltf.animations };
+  } catch (e) {
+    console.warn('Character failed to load', e);
+    return null;
+  }
+}
+const helmDist = model ? 14 : 6;
+let player = null;
 
 // Start on a beam reach.
 {
@@ -296,6 +312,8 @@ document.querySelectorAll('[data-boat]').forEach((b) => {
   b.addEventListener('click', () => { S.boat = b.dataset.boat; save(); location.reload(); });
 });
 await loadProps();
+boat.update();
+player = new Player({ scene, boat, phys, ocean, bathy, model: await loadCharacter() });
 bathy.set({ base: OPEN_OCEAN });
 placeIsland();
 syncUI();
@@ -305,7 +323,7 @@ applyEnvironment();
 const keys = new Set();
 addEventListener('keydown', (e) => { keys.add(e.key.toLowerCase()); });
 addEventListener('keyup', (e) => { keys.delete(e.key.toLowerCase()); });
-const touch = { left: false, right: false, ease: false, trim: false };
+const touch = { left: false, right: false, ease: false, trim: false, jump: false };
 document.querySelectorAll('[data-hold]').forEach((b) => {
   const k = b.dataset.hold;
   const on = (e) => { e.preventDefault(); touch[k] = true; b.classList.add('on'); };
@@ -316,7 +334,40 @@ document.querySelectorAll('[data-hold]').forEach((b) => {
   b.addEventListener('pointercancel', off);
 });
 
+// Walking input: keys, or the helm buttons when away from the wheel.
+function walkInput() {
+  const k = (...n) => n.some((x) => keys.has(x));
+  return {
+    fwd: (k('w', 'arrowup') || touch.trim ? 1 : 0) - (k('s', 'arrowdown') || touch.ease ? 1 : 0),
+    right: (k('d', 'arrowright') || touch.right ? 1 : 0) - (k('a', 'arrowleft') || touch.left ? 1 : 0),
+    run: keys.has('shift'),
+    jump: keys.has(' ') || touch.jump,
+  };
+}
+addEventListener('keydown', (e) => {
+  if (e.key === ' ') e.preventDefault();
+  if (e.key.toLowerCase() === 'e' && !e.repeat) doAction();
+});
+function doAction() {
+  const was = player.mode;
+  player.doAction();
+  if (player.mode !== was) {
+    // zoom the camera in to the character on foot, out to the ship at the helm
+    const onFoot = player.mode !== 'helm';
+    controls.minDistance = onFoot ? 3 : helmDist;
+    const want = onFoot ? 9 : helmDist * 2.4;
+    const off = camera.position.clone().sub(controls.target);
+    camera.position.copy(controls.target).add(off.setLength(want));
+  }
+}
+$('actBtn').addEventListener('click', doAction);
+
 function controlsStep(dt) {
+  if (player && player.mode !== 'helm') {
+    // nobody at the wheel: the rudder comes back amidships
+    phys.rudder += THREE.MathUtils.clamp(-phys.rudder, -dt * 1.6, dt * 1.6);
+    return;
+  }
   const left = keys.has('a') || keys.has('arrowleft') || touch.left;
   const right = keys.has('d') || keys.has('arrowright') || touch.right;
   const target = (right ? 1 : 0) - (left ? 1 : 0);
@@ -393,8 +444,12 @@ function tick(now) {
   water.position.set(Math.round(camera.position.x / snap) * snap, 0, Math.round(camera.position.z / snap) * snap);
   sky.position.copy(camera.position);
 
-  // Camera follows the boat.
-  const tgt = new THREE.Vector3(phys.pos[0], Math.max(phys.pos[1] + 1.4, 0.8), phys.pos[2]);
+  // The character, then the camera: it follows the ship from the helm, the
+  // character on foot.
+  player.update(dt, player.mode === 'helm' ? { fwd: 0, right: 0 } : walkInput(), camera.getWorldDirection(new THREE.Vector3()));
+  const tgt = player.mode === 'helm'
+    ? new THREE.Vector3(phys.pos[0], Math.max(phys.pos[1] + 1.4, 0.8), phys.pos[2])
+    : player.head(new THREE.Vector3());
   const smooth = prevTarget.clone().lerp(tgt, 1 - Math.exp(-dt * 4));
   const delta = smooth.clone().sub(prevTarget);
   prevTarget.copy(smooth);
@@ -410,6 +465,11 @@ function tick(now) {
     waterMat.uniforms.uHs.value = Math.max(hsCache, 0.2);
   }
   if (frame % 6 === 0) {
+    const act = player.action();
+    $('prompt').textContent = act ? `E: ${act}` : '';
+    $('prompt').classList.toggle('show', !!act && player.mode !== 'helm');
+    $('actBtn').textContent = player.mode === 'helm' ? 'Let go' : act === 'Climb aboard' ? 'Climb' : 'Helm';
+    $('actBtn').disabled = !act;
     const t = phys.telemetry;
     hud.speed.textContent = (Math.max(t.speed, 0) / KN).toFixed(1);
     hud.speed.style.color = t.aground ? '#f0b44c' : '';
@@ -448,4 +508,4 @@ function tick(now) {
 requestAnimationFrame(tick);
 // Test hook: advance the world without drawing (for slow software renderers).
 const fastForward = (sec) => { for (let t = 0; t < sec; t += 1 / 60) { stepWorld(1 / 60); if ((t * 60 | 0) % 10 === 0) oceanTex.update(); } oceanTex.update(); prevTarget.set(phys.pos[0], phys.pos[1] + 1.4, phys.pos[2]); };
-window.__swell = { ocean, phys, camera, controls, S, sim, fastForward, bathy, caustics, placeIsland, islandProps };
+window.__swell = { ocean, phys, camera, controls, S, sim, fastForward, bathy, caustics, placeIsland, islandProps, boat, THREE, player };
