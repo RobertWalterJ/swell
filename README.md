@@ -44,7 +44,7 @@ three.js is vendored in `vendor/` so it works offline.
 | Boat physics | `js/boatphys.js` | Jacques Kerner's model (Just Cause 3): the hull is a triangle mesh, each triangle is clipped at the surface, and each wet piece gets hydrostatic pressure plus pressure and skin-friction drag relative to the moving water. Sail lift and drag from the apparent wind, a rudder foil, ballast keel. Hull specs for each boat in `SPECS`. Hull points below the sea floor meet a stiff, damped spring and sand friction, so the ship runs aground. |
 | Ships | `js/boat.js`, `assets/ships/` | Kenney's CC0 pirate ship (glTF), floated on a physics hull sized to it, with square sails braced to the wind; or the built-in procedural sloop |
 | Player | `js/player.js` | A character who takes the helm, walks the decks, jumps overboard, swims and wades ashore. On board, position is kept in the ship's frame so you ride the roll and pitch; decks, stairs and rails are found by casting rays at the drawn ship model, so no hand-made collider is needed. In the water you bob on the same waves the ship floats on. |
-| Island dressing | `js/main.js`, `assets/island/` | Kenney's CC0 palms and rocks, scattered on the dunes and the shallows |
+| Island dressing | `js/main.js`, `js/seabed.js`, `assets/island/` | Kenney's CC0 palms and rocks, Poly Haven's photo-scanned Island Tree 02 (simplified to 8% with gltfpack), and Poly Haven sand: clean coastal sand on the floor and the dry beach, damp sand at the waterline, each sampled twice at unrelated scales so the repeat doesn't show, with normal maps for the light |
 
 The FFTs run on the CPU (about 5 ms a frame on a laptop). That is deliberate:
 the physics reads the very same displacement arrays the GPU draws, so the boat
@@ -56,6 +56,7 @@ advances the simulation without drawing, for testing on slow renderers.
 
 ## Credits
 
+- Island tree and sand textures: [Poly Haven](https://polyhaven.com), CC0 (Island Tree 02 by Rob Tuytel and Rico Cilliers; coast_sand_01, damp_beach_sand), licences in `assets/island/tree/` and `assets/island/sand/`
 - Pirate ship, palms and rocks: [Pirate Kit](https://kenney.nl/assets/pirate-kit) by Kenney, CC0 (`assets/ships/` and `assets/island/`, licence beside each)
 - Caustics technique: Evan Wallace, [WebGL Water](https://github.com/evanw/webgl-water) (MIT). Reimplemented here for an FFT ocean, no code copied.
 - Character: RobotExpressive by Tomás Laulhé (Quaternius), CC0, from the three.js examples (`assets/characters/`)

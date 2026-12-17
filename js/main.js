@@ -171,6 +171,42 @@ let player = null;
 const islandProps = new THREE.Group();
 scene.add(islandProps);
 const propModels = {};
+// Poly Haven CC0 sand textures for the beach and the sea floor.
+function loadSand() {
+  const tl = new THREE.TextureLoader();
+  const dir = './assets/island/sand/';
+  const aniso = renderer.capabilities.getMaxAnisotropy();
+  const get = (f, srgb) => new Promise((res) => tl.load(dir + f, (t) => {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = aniso;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    res(t);
+  }, undefined, () => res(null)));
+  return Promise.all([
+    get('coast_sand_01_diff_1k.jpg', true), get('coast_sand_01_nor_gl_1k.jpg', false),
+    get('damp_beach_sand_diff_1k.jpg', true), get('damp_beach_sand_nor_gl_1k.jpg', false),
+  ]).then(([d, dn, w, wn]) => {
+    if (!d || !dn || !w || !wn) return;
+    const u = seabed.material.uniforms;
+    u.uSandDry.value = d; u.uSandDryN.value = dn; u.uSandWet.value = w; u.uSandWetN.value = wn;
+    u.uTexOn.value = 1;
+  });
+}
+
+// Poly Haven's CC0 Island Tree 02 (photo-scanned), simplified for the web.
+async function loadTree() {
+  try {
+    const dir = './assets/island/tree/';
+    const json = await (await fetch(dir + 'island_tree_02.gltf.json')).json();
+    const scene = (await new GLTFLoader().parseAsync(gltfJsonToGlb(json), dir)).scene;
+    scene.traverse((o) => {
+      // leaves are cut-out cards: alpha test, not blending (no sorting trouble)
+      if (o.isMesh && o.material.transparent) { o.material.transparent = false; o.material.alphaTest = 0.5; }
+    });
+    propModels.tree = scene;
+  } catch (e) { console.warn('Tree failed to load', e); }
+}
+
 async function loadProps() {
   const dir = './assets/island/';
   const names = ['palm-detailed-bend', 'palm-detailed-straight', 'rocks-a', 'rocks-c'];
@@ -196,13 +232,22 @@ function dressIsland() {
     o.rotation.y = rnd() * Math.PI * 2;
     islandProps.add(o);
   };
-  for (let i = 0, palms = 0; i < 400 && palms < 16; i++) {
+  for (let i = 0, palms = 0; i < 400 && palms < 11; i++) {
     const a = rnd() * Math.PI * 2, r = rnd() * (bathy.R + 10);
     const x = bathy.cx + Math.cos(a) * r, z = bathy.cz + Math.sin(a) * r;
     const h = -bathy.depth(x, z);
     if (h < 0.7 || h > 3) continue;
     put(rnd() < 0.6 ? 'palm-detailed-bend' : 'palm-detailed-straight', x, z, 2 + rnd() * 0.6, 0.1);
     palms++;
+  }
+  for (let i = 0, trees = 0; i < 400 && trees < 5; i++) {
+    const a = rnd() * Math.PI * 2, r = rnd() * (bathy.R - 5);
+    const x = bathy.cx + Math.cos(a) * r, z = bathy.cz + Math.sin(a) * r;
+    const h = -bathy.depth(x, z);
+    if (h < 1.6) continue;
+    if (islandProps.children.some((o) => Math.hypot(o.position.x - x, o.position.z - z) < 9)) continue;
+    put('tree', x, z, 2.4 + rnd() * 0.8, 0.15);
+    trees++;
   }
   for (let i = 0, rocks = 0; i < 400 && rocks < 9; i++) {
     const a = rnd() * Math.PI * 2, r = bathy.R - 10 + rnd() * 70;
@@ -311,7 +356,7 @@ document.querySelectorAll('[data-boat]').forEach((b) => {
   b.classList.toggle('on', b.dataset.boat === (model ? 'galleon' : 'sloop'));
   b.addEventListener('click', () => { S.boat = b.dataset.boat; save(); location.reload(); });
 });
-await loadProps();
+await Promise.all([loadProps(), loadTree(), loadSand()]);
 boat.update();
 player = new Player({ scene, boat, phys, ocean, bathy, model: await loadCharacter() });
 bathy.set({ base: OPEN_OCEAN });

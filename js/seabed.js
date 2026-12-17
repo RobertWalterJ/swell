@@ -22,6 +22,10 @@ export function makeSeabed(skyUniforms, oceanUniforms, caustics) {
     uCauCentre: { value: caustics.centre },
     uCauSize: { value: caustics.size },
     uCauOn: { value: 1 },
+    // Poly Haven CC0 sand (colour + normal maps), set once loaded
+    uSandDry: { value: null }, uSandDryN: { value: null },
+    uSandWet: { value: null }, uSandWetN: { value: null },
+    uTexOn: { value: 0 },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -44,8 +48,18 @@ export function makeSeabed(skyUniforms, oceanUniforms, caustics) {
       ${ABSORB_GLSL}
       uniform sampler2D uCaustic;
       uniform vec2 uCauCentre;
-      uniform float uCauSize, uCauOn;
+      uniform float uCauSize, uCauOn, uTexOn;
+      uniform sampler2D uSandDry, uSandDryN, uSandWet, uSandWetN;
       varying vec3 vWorld;
+
+      // Sample a ground texture top-down, twice at unrelated scales and
+      // angles, blended by a noise mask, so the repeat doesn't show.
+      const mat2 ROT = mat2(0.8, -0.6, 0.6, 0.8);
+      vec3 tile(sampler2D t, vec2 p, float scale, float m) {
+        vec3 a = texture2D(t, p / scale).rgb;
+        vec3 b = texture2D(t, ROT * p / (scale * 2.3) + 0.37).rgb;
+        return mix(a, b, m);
+      }
 
       vec2 hash22(vec2 p) {
         vec3 a = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
@@ -78,25 +92,42 @@ export function makeSeabed(skyUniforms, oceanUniforms, caustics) {
         vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
         if (n.y < 0.0) n = -n;
 
-        // sand, wind ripples, scattered weed and rock
-        vec3 sand = vec3(0.62, 0.52, 0.34);
-        float ripple = sin(dot(p, vec2(0.83, 0.55)) * 3.2 + fbm(p * 0.25) * 7.0);
-        sand *= 0.92 + 0.08 * ripple;
-        sand *= 0.85 + 0.3 * vnoise(p * 1.7);
+        float h = vWorld.y;
+        float m = smoothstep(0.35, 0.65, fbm(p * 0.07 + 11.0));
+        vec3 col, nTex = vec3(0.0, 0.0, 1.0);
+        if (uTexOn > 0.5) {
+          // Photo-scanned sand: clean coastal sand on the floor and the dry
+          // beach, damp beach sand in a band either side of the waterline.
+          vec3 dry = tile(uSandDry, p, 3.0, m) * 1.45;
+          vec3 dryN = tile(uSandDryN, p, 3.0, m) * 2.0 - 1.0;
+          vec3 wetC = tile(uSandWet, p, 2.2, m) * 1.15;
+          vec3 wetN = tile(uSandWetN, p, 2.2, m) * 2.0 - 1.0;
+          float wetBand = 1.0 - smoothstep(0.25, 0.7, abs(h - 0.05));
+          col = mix(dry, wetC, wetBand);
+          nTex = normalize(mix(dryN, wetN, wetBand));
+          // underwater the sand is a little cooler and smoother
+          col = mix(col, col * vec3(0.92, 0.97, 1.0), smoothstep(0.0, 2.0, -h));
+        } else {
+          vec3 sand = vec3(0.62, 0.52, 0.34);
+          float ripple = sin(dot(p, vec2(0.83, 0.55)) * 3.2 + fbm(p * 0.25) * 7.0);
+          sand *= (0.92 + 0.08 * ripple) * (0.85 + 0.3 * vnoise(p * 1.7));
+          vec3 dryP = vec3(0.86, 0.76, 0.55) * (0.9 + 0.2 * vnoise(p * 2.3));
+          col = mix(sand, dryP, smoothstep(-0.4, 0.15, h));
+          col *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.5, h)) * step(-0.4, h);
+        }
+        // scattered weed and rock on the sea floor
         float patchN = fbm(p * 0.04 + 7.0);
         vec3 weed = vec3(0.12, 0.2, 0.09) * (0.7 + 0.6 * vnoise(p * 3.0));
-        vec3 col = mix(sand, weed, smoothstep(0.6, 0.68, patchN));
-        float rock = smoothstep(0.72, 0.76, fbm(p * 0.09 - 3.0));
+        float under = 1.0 - smoothstep(-1.5, -0.6, h);
+        col = mix(col, weed, smoothstep(0.6, 0.68, patchN) * under);
+        float rock = smoothstep(0.72, 0.76, fbm(p * 0.09 - 3.0)) * under;
         col = mix(col, vec3(0.22, 0.21, 0.2) * (0.6 + 0.8 * vnoise(p * 4.0)), rock);
-
-        // Above the waterline: dry sand, then grass on the dune tops.
-        float h = vWorld.y;
-        vec3 dry = vec3(0.86, 0.76, 0.55) * (0.9 + 0.2 * vnoise(p * 2.3));
-        vec3 grass = mix(vec3(0.24, 0.42, 0.12), vec3(0.36, 0.5, 0.16), vnoise(p * 0.7));
-        vec3 land = mix(dry, grass, smoothstep(1.4, 2.2, h + (fbm(p * 0.15) - 0.5) * 1.5));
-        float wet = 1.0 - smoothstep(0.0, 0.5, h);
-        land *= 1.0 - 0.35 * wet;
-        col = mix(col, land, smoothstep(-0.4, 0.15, h));
+        // grass on the dune tops
+        vec3 grass = mix(vec3(0.13, 0.26, 0.06), vec3(0.22, 0.34, 0.08), vnoise(p * 0.7));
+        grass *= 0.75 + 0.5 * vnoise(p * 6.0);
+        col = mix(col, grass, smoothstep(2.3, 2.8, h + (fbm(p * 0.15) - 0.5) * 1.0));
+        // the sand's own bumps, for lighting (top-down tangent frame)
+        n = normalize(n + vec3(nTex.x, 0.0, nTex.y) * 0.6 * (1.0 - rock));
 
         // Sunlight bends down into the water, losing colour on the way
         // (red first); skylight too.
