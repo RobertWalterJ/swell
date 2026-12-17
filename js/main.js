@@ -6,6 +6,8 @@ import { makeWaterGeometry, makeWaterMaterial, OceanTextures } from './water.js'
 import { makeOceanUniforms, syncOceanUniforms } from './oceanglsl.js';
 import { Interaction } from './interact.js';
 import { makeSeabed } from './seabed.js';
+import { Caustics } from './caustics.js';
+import { Bathymetry, OPEN_OCEAN } from './bathy.js';
 import { BoatPhysics } from './boatphys.js';
 import { BoatView } from './boat.js';
 import { SPECS } from './boatphys.js';
@@ -18,7 +20,7 @@ const STORE = 'swell:settings';
 const DEFAULTS = {
   wind: 14, windFrom: 250, swell: 0.6, swellFrom: 220, swellPeriod: 10,
   rollHeight: 1.6, rollLength: 90, rollFrom: 235, rollSharp: 0.55,
-  floor: 0, clarity: 0.6,
+  floor: 0, clarity: 0.6, island: false,
   chop: 1.0, foam: 0.6, sunElev: 18, sunAz: 235, clouds: 0.45, boat: 'galleon',
 };
 const PRESETS = {
@@ -27,6 +29,7 @@ const PRESETS = {
   fresh:  { wind: 22, swell: 1.0, swellPeriod: 11, chop: 1.15, foam: 0.75, clouds: 0.6, rollHeight: 2.8, rollLength: 110, rollSharp: 0.7 },
   gale:   { wind: 34, swell: 1.6, swellPeriod: 13, chop: 1.3, foam: 0.9, clouds: 0.85, rollHeight: 5.0, rollLength: 150, rollSharp: 0.7 },
   storm:  { wind: 42, swell: 2.0, swellPeriod: 14, chop: 1.35, foam: 0.95, clouds: 0.95, rollHeight: 10, rollLength: 200, rollSharp: 0.8, floor: 0, sunElev: 6 },
+  island: { wind: 12, swell: 0.5, swellPeriod: 11, chop: 0.9, foam: 0.6, clouds: 0.3, rollHeight: 1.6, rollLength: 90, rollSharp: 0.55, floor: 0, clarity: 0.9, sunElev: 40, island: true },
   shallows: { wind: 8, swell: 0.3, swellPeriod: 11, chop: 0.8, foam: 0.4, clouds: 0.25, rollHeight: 0.7, rollLength: 70, rollSharp: 0.4, floor: 7, clarity: 0.95, sunElev: 55 },
 };
 // Presets that don't mention the sea floor go back to open ocean.
@@ -81,7 +84,10 @@ const foamLife = () => 1.2 + 2.4 * S.foam;
 const water = new THREE.Mesh(makeWaterGeometry(), waterMat);
 water.frustumCulled = false;
 scene.add(water);
-const seabed = makeSeabed(skyU);
+const bathy = new Bathymetry();
+ocean.bathy = bathy;
+const caustics = new Caustics(renderer, oceanU, skyU.uSunDir.value);
+const seabed = makeSeabed(skyU, oceanU, caustics);
 scene.add(seabed);
 
 // Opaque pass for transparency: everything but the water, with depth.
@@ -145,6 +151,62 @@ if (model) { controls.minDistance = 14; camera.position.set(-40, 13, 26); }
   phys.q = [Math.cos(-h / 2), 0, Math.sin(-h / 2), 0];
 }
 
+// The island: shape from bathy.js, dressed with Kenney's CC0 palms and rocks.
+const islandProps = new THREE.Group();
+scene.add(islandProps);
+const propModels = {};
+async function loadProps() {
+  const dir = './assets/island/';
+  const names = ['palm-detailed-bend', 'palm-detailed-straight', 'rocks-a', 'rocks-c'];
+  await Promise.all(names.map(async (n) => {
+    try {
+      const json = await (await fetch(`${dir}${n}.gltf.json`)).json();
+      propModels[n] = (await new GLTFLoader().parseAsync(gltfJsonToGlb(json), dir)).scene;
+    } catch (e) { console.warn('Island model failed to load', n, e); }
+  }));
+}
+function dressIsland() {
+  islandProps.clear();
+  const was = bathy.island;
+  bathy.island = true; // measure the island even while it is switched off
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const put = (name, x, z, scale, sink = 0) => {
+    const m = propModels[name];
+    if (!m) return;
+    const o = m.clone();
+    o.scale.setScalar(scale);
+    o.position.set(x, -bathy.depth(x, z) - sink, z);
+    o.rotation.y = rnd() * Math.PI * 2;
+    islandProps.add(o);
+  };
+  for (let i = 0, palms = 0; i < 400 && palms < 16; i++) {
+    const a = rnd() * Math.PI * 2, r = rnd() * (bathy.R + 10);
+    const x = bathy.cx + Math.cos(a) * r, z = bathy.cz + Math.sin(a) * r;
+    const h = -bathy.depth(x, z);
+    if (h < 0.7 || h > 3) continue;
+    put(rnd() < 0.6 ? 'palm-detailed-bend' : 'palm-detailed-straight', x, z, 2 + rnd() * 0.6, 0.1);
+    palms++;
+  }
+  for (let i = 0, rocks = 0; i < 400 && rocks < 9; i++) {
+    const a = rnd() * Math.PI * 2, r = bathy.R - 10 + rnd() * 70;
+    const x = bathy.cx + Math.cos(a) * r, z = bathy.cz + Math.sin(a) * r;
+    const d = bathy.depth(x, z);
+    if (d < -0.5 || d > 2.5) continue;
+    put(rnd() < 0.5 ? 'rocks-a' : 'rocks-c', x, z, 1.2 + rnd() * 1.2, 0.4);
+    rocks++;
+  }
+  bathy.island = was;
+}
+// Put the island in view, beyond the ship: shoreline about 190 m away.
+function placeIsland() {
+  const dx = phys.pos[0] - camera.position.x, dz = phys.pos[2] - camera.position.z;
+  const l = Math.hypot(dx, dz) || 1;
+  const dist = bathy.R + 190;
+  bathy.set({ cx: phys.pos[0] + (dx / l) * dist, cz: phys.pos[2] + (dz / l) * dist });
+  dressIsland();
+}
+
 function applyEnvironment() {
   ocean.set(oceanParams());
   ocean.setRolling({ height: S.rollHeight, length: S.rollLength, dir: towardAngle(S.rollFrom), sharp: S.rollSharp });
@@ -161,8 +223,14 @@ function applyEnvironment() {
   const absorb = new THREE.Vector3(0.42, 0.075, 0.045).multiplyScalar(12 / vis);
   waterMat.uniforms.uAbsorb.value.copy(absorb);
   seabed.material.uniforms.uAbsorb.value.copy(absorb);
-  seabed.visible = S.floor > 0;
-  seabed.material.uniforms.uFloor.value = Math.max(S.floor, 3); // keep the floor below the keel
+  // Floor: the slider's flat bed (never shallower than 3 m, to keep it
+  // below the keel), deep water around an island, or open ocean.
+  const base = S.floor > 0 ? Math.max(S.floor, 3) : S.island ? 80 : OPEN_OCEAN;
+  bathy.set({ base, island: S.island });
+  seabed.visible = S.floor > 0 || S.island;
+  islandProps.visible = S.island;
+  $('islandBtn').classList.toggle('on', S.island);
+  syncOceanUniforms(oceanU, ocean);
   const day = THREE.MathUtils.smoothstep(S.sunElev, -6, 12);
   sunLight.color.copy(skyU.uSunColor.value).multiplyScalar(0.8);
   sunLight.position.copy(skyU.uSunDir.value).multiplyScalar(100);
@@ -206,15 +274,30 @@ for (const [k, fmt] of sliders) {
   });
 }
 document.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
+  const had = S.island;
   Object.assign(S, PRESETS[b.dataset.preset]);
+  if (S.island && !had) placeIsland();
   syncUI(); applyEnvironment(); save();
 }));
+$('islandBtn').addEventListener('click', () => {
+  S.island = !S.island;
+  if (S.island) placeIsland();
+  applyEnvironment(); save();
+});
+$('islandHere').addEventListener('click', () => {
+  S.island = true;
+  placeIsland();
+  applyEnvironment(); save();
+});
 $('panelToggle').addEventListener('click', () => document.body.classList.toggle('panel-open'));
 $('helpToggle').addEventListener('click', () => document.body.classList.toggle('help-open'));
 document.querySelectorAll('[data-boat]').forEach((b) => {
   b.classList.toggle('on', b.dataset.boat === (model ? 'galleon' : 'sloop'));
   b.addEventListener('click', () => { S.boat = b.dataset.boat; save(); location.reload(); });
 });
+await loadProps();
+bathy.set({ base: OPEN_OCEAN });
+placeIsland();
 syncUI();
 applyEnvironment();
 
@@ -329,6 +412,8 @@ function tick(now) {
   if (frame % 6 === 0) {
     const t = phys.telemetry;
     hud.speed.textContent = (Math.max(t.speed, 0) / KN).toFixed(1);
+    hud.speed.style.color = t.aground ? '#f0b44c' : '';
+    hud.speed.title = t.aground ? 'Aground' : '';
     const hdg = ((THREE.MathUtils.radToDeg(t.heading) + 90) % 360 + 360) % 360;
     hud.hdg.textContent = `${Math.round(hdg).toString().padStart(3, '0')}°`;
     hud.heel.textContent = `${Math.abs(THREE.MathUtils.radToDeg(t.heel)).toFixed(0)}°`;
@@ -339,6 +424,18 @@ function tick(now) {
   }
   frame++;
   seabed.position.set(water.position.x, 0, water.position.z);
+  if (seabed.visible) {
+    // Trace caustics for the patch of floor the camera is looking at.
+    const dir = controls.target.clone().sub(camera.position);
+    let fx = controls.target.x, fz = controls.target.z;
+    if (dir.y < -0.02) {
+      const t = -camera.position.y / dir.y;
+      fx = camera.position.x + dir.x * t; fz = camera.position.z + dir.z * t;
+    }
+    const ox = fx - camera.position.x, oz = fz - camera.position.z, ol = Math.hypot(ox, oz);
+    if (ol > 45) { fx = camera.position.x + (ox / ol) * 45; fz = camera.position.z + (oz / ol) * 45; }
+    caustics.update(fx, fz, Math.max(bathy.depth(fx, fz), 0));
+  }
   // 1: what is under the water (floor, hull), with depth; 2: the full scene
   water.visible = false;
   renderer.setRenderTarget(sceneRT);
@@ -351,4 +448,4 @@ function tick(now) {
 requestAnimationFrame(tick);
 // Test hook: advance the world without drawing (for slow software renderers).
 const fastForward = (sec) => { for (let t = 0; t < sec; t += 1 / 60) { stepWorld(1 / 60); if ((t * 60 | 0) % 10 === 0) oceanTex.update(); } oceanTex.update(); prevTarget.set(phys.pos[0], phys.pos[1] + 1.4, phys.pos[2]); };
-window.__swell = { ocean, phys, camera, controls, S, sim, fastForward };
+window.__swell = { ocean, phys, camera, controls, S, sim, fastForward, bathy, caustics, placeIsland, islandProps };

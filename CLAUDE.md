@@ -3,9 +3,9 @@
 Notes for Claude sessions working in this repo.
 
 - Plain static site, no build step. three.js 0.170 is vendored in `vendor/` (from npm) and loaded through an import map in `index.html`.
-- `js/ocean.js`, `js/fft.js` and `js/boatphys.js` must stay free of three.js so they can be tested headless in Node. Test physics changes there before touching the browser.
+- `js/ocean.js`, `js/fft.js`, `js/bathy.js` and `js/boatphys.js` must stay free of three.js so they can be tested headless in Node. Test physics changes there before touching the browser.
 - Browser storage uses the `swell:` prefix.
-- `js/oceanglsl.js` must evaluate the waves exactly as `js/ocean.js` does (same Gerstner formula, same cascade sampling), or the boat will float on different water from the one drawn.
+- `js/oceanglsl.js` must evaluate the waves exactly as `js/ocean.js` does (same Gerstner formula, same cascade sampling, same shoaling and breaking), or the boat will float on different water from the one drawn. Likewise `BATHY_GLSL` must match `Bathymetry.depth()` in `js/bathy.js`.
 - Ship models are Kenney CC0 glTF in `assets/ships/` with the licence beside them. Keep any new asset's licence file next to it.
 - No em dashes in user-facing copy or docs.
 

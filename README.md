@@ -23,7 +23,7 @@ three.js is vendored in `vendor/` so it works offline.
 - **Helm:** hold `A` / `D` (or the arrow buttons) to put the tiller over. It centres when released.
 - **Sails:** `W` trims in for more power, `S` eases and spills wind. Sails trim themselves to the apparent wind; the boat can't point closer than about 30 degrees.
 - **Camera:** drag to orbit, scroll or pinch to zoom.
-- **Menu:** sea-state presets (Calm, Breezy, Fresh, Gale), wind, swell, choppiness, whitecaps, sun and cloud.
+- **Menu:** sea-state presets (Calm, Breezy, Fresh, Gale, Storm, Shallows, Island), wind, swell, rolling waves, choppiness, whitecaps, water clarity, sea floor depth, the island, sun and cloud.
 
 ## How it works
 
@@ -36,20 +36,26 @@ three.js is vendored in `vendor/` so it works offline.
 | Whitecaps | `js/oceanglsl.js`, `js/interact.js`, `js/water.js` | Jacobian of the combined horizontal displacement (all three cascades plus the rolling waves): where it drops below a threshold the surface is folding. Near the boat a GPU simulation keeps the foam and lets it fade over seconds into streaks; further out it is drawn instantaneously. |
 | Wake | `js/interact.js` | A 256 m GPU grid that follows the boat runs a 2D wave equation. The hull pushes water aside as it moves, so the bow wave and the V of the wake come out of the simulation. Steep wake waves break into foam, and the stern wash lays a trail that lasts about 20 seconds and spreads as it ages. Same idea as Crest's dynamic waves. |
 | Water shading | `js/water.js` | Fresnel reflection of the same sky function the dome uses, sun glint, light scattered through backlit crests, distance haze. The sea is masked inside the hull. |
-| Boat physics | `js/boatphys.js` | Jacques Kerner's model (Just Cause 3): the hull is a triangle mesh, each triangle is clipped at the surface, and each wet piece gets hydrostatic pressure plus pressure and skin-friction drag relative to the moving water. Sail lift and drag from the apparent wind, a rudder foil, ballast keel. Hull specs for each boat in `SPECS`. |
+| Transparency | `js/water.js`, `js/main.js` | Everything but the water is drawn first into a texture with depth. The water looks up what lies beneath, offset by the wave normal (refraction), and dims it by the water it passes through, red first, then green (Beer-Lambert absorption); the Clarity slider sets the absorption. |
+| Sea floor | `js/bathy.js`, `js/seabed.js` | One depth function, written in JavaScript and GLSL, shapes the floor, the waves and the boat's grounding: a flat bed, or an island with dunes, a beach, a 60 m shelf and a drop-off. The floor is lit by sunlight refracted into the water and dimmed on the way down. |
+| Caustics | `js/caustics.js` | Evan Wallace's method (WebGL Water): a 320² grid of the real surface sends sun rays through the waves by Snell's law to the floor; each little triangle's light grows by how much it shrank. That gives a 64 m light map around where the camera looks, with contrast falling with depth (the sun is a disc). Beyond the map, a drawn pattern stands in. |
+| Shoaling and surf | `js/ocean.js`, `js/oceanglsl.js` | Over a floor, each rolling wave grows as it slows (linear shoaling) until the sea's significant height passes 0.6 times the depth; there it breaks: height capped by depth, crest sharpened and pitched forward until the surface folds, which the whitecap test turns to whitewater. A band of swash foam laps the waterline. The spectrum's waves fade over the last 4 m. |
+| Boat physics | `js/boatphys.js` | Jacques Kerner's model (Just Cause 3): the hull is a triangle mesh, each triangle is clipped at the surface, and each wet piece gets hydrostatic pressure plus pressure and skin-friction drag relative to the moving water. Sail lift and drag from the apparent wind, a rudder foil, ballast keel. Hull specs for each boat in `SPECS`. Hull points below the sea floor meet a stiff, damped spring and sand friction, so the ship runs aground. |
 | Ships | `js/boat.js`, `assets/ships/` | Kenney's CC0 pirate ship (glTF), floated on a physics hull sized to it, with square sails braced to the wind; or the built-in procedural sloop |
+| Island dressing | `js/main.js`, `assets/island/` | Kenney's CC0 palms and rocks, scattered on the dunes and the shallows |
 
 The FFTs run on the CPU (about 5 ms a frame on a laptop). That is deliberate:
 the physics reads the very same displacement arrays the GPU draws, so the boat
 and the water can never disagree.
 
-`js/ocean.js` and `js/boatphys.js` don't depend on three.js, so they can be
+`js/ocean.js`, `js/bathy.js` and `js/boatphys.js` don't depend on three.js, so they can be
 tested headless in Node. In the browser, `window.__swell.fastForward(seconds)`
 advances the simulation without drawing, for testing on slow renderers.
 
 ## Credits
 
-- Pirate ship: [Pirate Kit](https://kenney.nl/assets/pirate-kit) by Kenney, CC0 (`assets/ships/License-Kenney-Pirate-Kit.txt`)
+- Pirate ship, palms and rocks: [Pirate Kit](https://kenney.nl/assets/pirate-kit) by Kenney, CC0 (`assets/ships/` and `assets/island/`, licence beside each)
+- Caustics technique: Evan Wallace, [WebGL Water](https://github.com/evanw/webgl-water) (MIT). Reimplemented here for an FFT ocean, no code copied.
 - three.js 0.170 (MIT), vendored in `vendor/`
 
 ## References
@@ -59,3 +65,5 @@ advances the simulation without drawing, for testing on slow renderers.
 - Huw Bowles et al., *Multi-resolution Ocean Rendering in Crest Ocean System* (SIGGRAPH 2019)
 - Mark Finch, *Effective Water Simulation from Physical Models* (GPU Gems, 2004), for Gerstner waves
 - Hasselmann et al., JONSWAP spectrum (1973)
+- Evan Wallace, *Rendering Realtime Caustics in WebGL* (2016)
+- Robert Dean and Robert Dalrymple, *Water Wave Mechanics for Engineers and Scientists*, for shoaling and depth-limited breaking

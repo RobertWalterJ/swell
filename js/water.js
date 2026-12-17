@@ -155,6 +155,8 @@ export function makeWaterMaterial(skyUniforms, oceanUniforms, sim) {
         vec2 slope; vec3 jac;
         oceanDeriv(vRest, f1, f2, slope, jac);
         float J = oceanJacobian(jac);
+        float bdepth;
+        vec4 shore = oceanShore(vRest, bdepth);
 
         // Interaction layer: wake waves and persistent foam near the boat.
         vec2 su = (vRest - uSimOrigin) / uSimSize + 0.5;
@@ -215,6 +217,12 @@ export function makeWaterMaterial(skyUniforms, oceanUniforms, sim) {
         // boat the simulation carries them on as fading streaks, plus the wake.
         float instant = clamp((uFoamThr - J) * 3.5, 0.0, 1.0);
         float foam = mix(instant, max(instant, simFoam), inSim) * uFoamAmount;
+        // Surf: breaking crests turn to whitewater that runs up the beach,
+        // and a band of swash foam laps at the waterline.
+        float crestUp = vHeight / max(0.25 * max(bdepth, 0.4), 0.12);
+        float surf = smoothstep(0.25, 1.0, shore.z) * smoothstep(0.3, 1.1, crestUp) * 0.85;
+        surf = max(surf, (1.0 - smoothstep(0.05, 0.5, bdepth)) * 0.7);
+        foam = max(foam, surf * (0.6 + 0.5 * uFoamAmount));
         float n1 = fbm(vRest * 0.35 + vec2(uTime * 0.04, 0.0));
         float n2 = fbm(vRest * 1.9 - vec2(0.0, uTime * 0.07));
         float n3 = vnoise(vRest * 6.0);

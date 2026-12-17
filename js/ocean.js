@@ -4,8 +4,23 @@
 // exactly the same water.
 
 import { FFT2D } from './fft.js';
+import { OPEN_OCEAN } from './bathy.js';
 
 const G = 9.81;
+
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const smooth = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+// Linear shoaling coefficient: how much a wave grows as it slows in water
+// of relative depth kh (1 in deep water, dipping to 0.91, then rising).
+// Capped where the linear theory stops being useful.
+export function shoaling(kh) {
+  if (kh > 3) return 1;
+  const e = Math.exp(-2 * kh);
+  const t = (1 - e) / (1 + e);
+  const sh2 = Math.sinh(2 * kh);
+  const n = 0.5 * (1 + (2 * kh) / sh2);
+  return Math.min(1 / Math.sqrt(2 * n * t), 2.2);
+}
 
 // Deterministic Gaussian random numbers, so a sea state is repeatable.
 function mulberry32(seed) {
@@ -216,6 +231,9 @@ export class Ocean {
     this.gerstner = [];
     this.time = 0;
     this._tmp = [0, 0, 0];
+    this.bathy = null; // a Bathymetry, for shallow water
+    this._sh = [1, 1, 0, 1];
+    this._ks = new Float64Array(8).fill(1);
     this.rebuild();
   }
 
@@ -257,27 +275,73 @@ export class Ocean {
     });
   }
 
+  // Shallow water. Over a floor, each rolling wave grows as it slows
+  // (linear shoaling, Ks), until the sea's significant height passes 0.6 times
+  // the depth (the surf-zone limit): there it breaks, its height capped by the depth, its crest pitched
+  // forward and sharpened. The spectrum's waves simply fade out over the
+  // last few metres. Fills this._sh = [fft, scale, breaking, horizFade] and
+  // this._ks (per-wave Ks). Mirrored by oceanShore() in oceanglsl.js.
+  _shore(x, z) {
+    const sh = this._sh, ks = this._ks;
+    const d = this.bathy ? this.bathy.depth(x, z) : OPEN_OCEAN;
+    const g = this.gerstner;
+    if (d >= 200) {
+      sh[0] = 1; sh[1] = 1; sh[2] = 0; sh[3] = 1;
+      for (let i = 0; i < g.length; i++) ks[i] = 1;
+      return d;
+    }
+    const dd = Math.max(d, 0.01);
+    let H = 0;
+    for (let i = 0; i < g.length; i++) {
+      ks[i] = shoaling(g[i].k * dd);
+      const a = g[i].A * ks[i];
+      H += a * a;
+    }
+    // significant height of the rolling waves against the surf-zone limit
+    const ratio = (2.83 * Math.sqrt(H)) / Math.max(0.6 * Math.max(d, 0), 1e-3);
+    sh[0] = clamp01(d / 4);
+    sh[1] = ratio > 1 ? 1 / ratio : 1;
+    sh[2] = smooth(0.7, 1.1, ratio);
+    sh[3] = clamp01(d);
+    return d;
+  }
+
   _addGerstner(x, z, t, out) {
-    for (const g of this.gerstner) {
-      const th = g.k * (g.dx * x + g.dz * z) - g.w * t + g.ph;
+    const g = this.gerstner, n = g.length;
+    if (!n) return;
+    const sh = this._sh, ks = this._ks, br = sh[2];
+    for (let i = 0; i < n; i++) {
+      const w = g[i];
+      const th = w.k * (w.dx * x + w.dz * z) - w.w * t + w.ph;
       const c = Math.cos(th), s = Math.sin(th);
-      out[0] += g.Q * g.A * g.dx * c;
-      out[1] += g.A * s;
-      out[2] += g.Q * g.A * g.dz * c;
+      const a = w.A * ks[i] * sh[1];
+      const q0 = w.Q * a, qmax = 0.95 / (w.k * n);
+      const qa = (q0 + (qmax - q0) * br * 0.85) * sh[3];
+      const la = br * a * 1.1 * sh[3];
+      const hx = qa * c + la * s;
+      out[0] += hx * w.dx;
+      out[1] += a * s;
+      out[2] += hx * w.dz;
     }
   }
 
   // Total displacement of the surface point that rests at (x, z) in flat water.
   displacement(x, z, out) {
     out[0] = out[1] = out[2] = 0;
+    this._shore(x, z);
     for (const c of this.cascades) c.sample(x, z, out);
+    const f = this._sh[0];
+    out[0] *= f; out[1] *= f; out[2] *= f;
     this._addGerstner(x, z, this.time, out);
     return out;
   }
 
   displacementPrev(x, z, out) {
     out[0] = out[1] = out[2] = 0;
+    this._shore(x, z);
     for (const c of this.cascades) c.sample(x, z, out, c.prev);
+    const f = this._sh[0];
+    out[0] *= f; out[1] *= f; out[2] *= f;
     this._addGerstner(x, z, this.time - (this.lastDt || 0), out);
     return out;
   }

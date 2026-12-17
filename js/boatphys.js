@@ -271,6 +271,7 @@ export class BoatPhysics {
     const { F, T, wetArea } = this._forces(ocean);
     const R = this.R, m = this.mass;
     F[1] -= m * G;
+    this._ground(F, T);
 
     // Body axes in world space
     const fwd = [R[0], R[3], R[6]], up = [R[1], R[4], R[7]];
@@ -371,6 +372,31 @@ export class BoatPhysics {
     t.pitch = Math.asin(Math.max(-1, Math.min(1, fwd[1])));
     t.awa = awa; t.aws = aws; t.boom = boom; t.wetArea = wetArea;
     t.heading = Math.atan2(fz, fx);
+  }
+
+  // Running aground: any hull point below the sea floor (ocean.bathy) is
+  // pushed back up by a stiff, damped spring, and drags on the sand.
+  _ground(F, T) {
+    const bt = this.ocean.bathy;
+    this.telemetry.aground = false;
+    if (!bt || (!bt.island && bt.base > 40)) return;
+    const W = this.world, P = this.pos, V = this.vel, Om = this.omega, m = this.mass;
+    const k = m * G * 0.6, c = m * 1.5;
+    for (let i = 0; i < this.nv; i++) {
+      const wx = W[i * 3], wy = W[i * 3 + 1], wz = W[i * 3 + 2];
+      const pen = -bt.depth(wx, wz) - wy;
+      if (pen <= 0) continue;
+      const rx = wx - P[0], ry = wy - P[1], rz = wz - P[2];
+      const vx = V[0] + Om[1] * rz - Om[2] * ry;
+      const vy = V[1] + Om[2] * rx - Om[0] * rz;
+      const vz = V[2] + Om[0] * ry - Om[1] * rx;
+      const fn = Math.max(k * Math.min(pen, 1.5) - c * vy, 0);
+      const vt = Math.hypot(vx, vz);
+      const fx = (-0.6 * fn * vx) / (vt + 0.15), fz = (-0.6 * fn * vz) / (vt + 0.15);
+      F[0] += fx; F[1] += fn; F[2] += fz;
+      T[0] += ry * fz - rz * fn; T[1] += rz * fx - rx * fz; T[2] += rx * fn - ry * fx;
+      this.telemetry.aground = true;
+    }
   }
 
   update(dt) {
