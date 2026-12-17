@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SKY_GLSL } from './sky.js';
+import { OCEAN_GLSL } from './oceanglsl.js';
 
 // A square grid that is dense under the camera and stretches to the horizon.
 export function makeWaterGeometry(cells = 320, radius = 6000, inner = 0.3) {
@@ -66,63 +67,91 @@ export class OceanTextures {
   }
 }
 
-export function makeWaterMaterial(skyUniforms, oceanTex) {
-  const [A, B] = oceanTex.items;
+export function makeWaterMaterial(skyUniforms, oceanUniforms, sim) {
   const uniforms = {
     ...skyUniforms,
-    uDispA: { value: A.dispTex }, uDerivA: { value: A.derivTex },
-    uDispB: { value: B.dispTex }, uDerivB: { value: B.derivTex },
-    uLA: { value: A.c.L }, uLB: { value: B.c.L },
-    uNA: { value: A.c.n }, uNB: { value: B.c.n },
+    ...oceanUniforms,
+    uSim: { value: sim.texture },
+    uSimOrigin: { value: sim.origin },
+    uSimSize: { value: sim.uniforms.uSize.value },
+    uSimOn: { value: sim.enabled ? 1 : 0 },
     uHs: { value: 1.5 },
     uFog: { value: 0.00035 },
     uFoamAmount: { value: 1.0 },
-    uFoamB: { value: 0.3 },
+    uFoamThr: { value: 0.86 },
+    // hull footprint, so the sea is not drawn inside the boat
+    uHullPos: { value: new THREE.Vector2(1e6, 1e6) },
+    uHullFwd: { value: new THREE.Vector2(1, 0) },
+    uHullHalf: { value: new THREE.Vector2(4, 1.3) },
+    uHullDeck: { value: 0 },
   };
   return new THREE.ShaderMaterial({
     uniforms,
     vertexShader: /* glsl */ `
-      uniform sampler2D uDispA, uDispB;
-      uniform float uLA, uLB, uNA, uNB;
+      ${OCEAN_GLSL}
+      uniform sampler2D uSim;
+      uniform vec2 uSimOrigin;
+      uniform float uSimSize, uSimOn;
       varying vec3 vWorld;
       varying vec2 vRest;
       varying float vHeight;
-      varying float vFadeB;
       void main() {
         vec4 w = modelMatrix * vec4(position, 1.0);
         float dist = length(w.xz - cameraPosition.xz);
-        float fadeB = 1.0 - smoothstep(80.0, 400.0, dist);
-        vec3 d = texture2D(uDispA, w.xz / uLA + 0.5 / uNA).xyz;
-        d += texture2D(uDispB, w.xz / uLB + 0.5 / uNB).xyz * fadeB;
+        float f1 = 1.0 - smoothstep(150.0, 900.0, dist);
+        float f2 = 1.0 - smoothstep(25.0, 120.0, dist);
+        vec3 d = oceanDisp(w.xz, f1, f2);
+        vec2 su = (w.xz - uSimOrigin) / uSimSize + 0.5;
+        if (uSimOn > 0.5 && all(greaterThan(su, vec2(0.0))) && all(lessThan(su, vec2(1.0)))) d.y += texture2D(uSim, su).r;
         vRest = w.xz;
         vHeight = d.y;
-        vFadeB = fadeB;
         w.xyz += d;
         vWorld = w.xyz;
         gl_Position = projectionMatrix * viewMatrix * w;
       }`,
     fragmentShader: /* glsl */ `
       ${SKY_GLSL}
-      uniform sampler2D uDispA, uDispB, uDerivA, uDerivB;
-      uniform float uLA, uLB, uNA, uNB, uHs, uFog, uFoamAmount, uFoamB;
+      ${OCEAN_GLSL}
+      uniform sampler2D uSim;
+      uniform vec2 uSimOrigin;
+      uniform float uSimSize, uSimOn, uHs, uFog, uFoamAmount, uFoamThr, uHullDeck;
+      uniform vec2 uHullPos, uHullFwd, uHullHalf;
       varying vec3 vWorld;
       varying vec2 vRest;
       varying float vHeight;
-      varying float vFadeB;
 
       void main() {
-        vec2 uvA = vRest / uLA + 0.5 / uNA, uvB = vRest / uLB + 0.5 / uNB;
+        // Inside the hull and below its deck: nothing to draw.
+        vec2 hr = vWorld.xz - uHullPos;
+        vec2 hl = vec2(dot(hr, uHullFwd), dot(hr, vec2(-uHullFwd.y, uHullFwd.x))) / uHullHalf;
+        if (dot(hl, hl) < 0.9 && vWorld.y < uHullDeck) discard;
         vec3 toCam = cameraPosition - vWorld;
         float dist = length(toCam);
         vec3 V = toCam / dist;
-        float fB = 1.0 - smoothstep(120.0, 700.0, dist);
+        float f1 = 1.0 - smoothstep(300.0, 1500.0, dist);
+        float f2 = 1.0 - smoothstep(40.0, 260.0, dist);
 
-        vec4 dA = texture2D(uDerivA, uvA);
-        vec4 dB = texture2D(uDerivB, uvB) * fB;
-        float sx = dA.x + dB.x, sz = dA.y + dB.y;
-        float jx = max(1.0 + dA.z + dB.z, 0.25), jz = max(1.0 + dA.w + dB.w, 0.25);
-        vec3 N = normalize(vec3(-sx / jx, 1.0, -sz / jz));
-        N = normalize(mix(N, vec3(0.0, 1.0, 0.0), smoothstep(600.0, 5000.0, dist) * 0.6));
+        vec2 slope; vec3 jac;
+        oceanDeriv(vRest, f1, f2, slope, jac);
+        float J = oceanJacobian(jac);
+
+        // Interaction layer: wake waves and persistent foam near the boat.
+        vec2 su = (vRest - uSimOrigin) / uSimSize + 0.5;
+        vec2 eb = min(su, 1.0 - su);
+        float inSim = uSimOn * smoothstep(0.0, 0.08, min(eb.x, eb.y));
+        float simFoam = 0.0, simWake = 0.0;
+        if (inSim > 0.0) {
+          float t = 1.0 / 512.0, dx = uSimSize / 512.0;
+          vec4 c = texture2D(uSim, su);
+          float hl = texture2D(uSim, su - vec2(t, 0.0)).r, hr = texture2D(uSim, su + vec2(t, 0.0)).r;
+          float hd = texture2D(uSim, su - vec2(0.0, t)).r, hu = texture2D(uSim, su + vec2(0.0, t)).r;
+          slope += vec2(hr - hl, hu - hd) / (2.0 * dx) * inSim;
+          simFoam = c.b; simWake = c.a * inSim;
+        }
+
+        float jx = max(1.0 + jac.x, 0.25), jz = max(1.0 + jac.y, 0.25);
+        vec3 N = normalize(vec3(-slope.x / jx, 1.0, -slope.y / jz));
+        N = normalize(mix(N, vec3(0.0, 1.0, 0.0), smoothstep(800.0, 6000.0, dist) * 0.5));
         float nv = dot(N, V);
         if (nv < 0.02) { N = normalize(N + V * (0.02 - nv)); nv = 0.02; }
 
@@ -130,12 +159,10 @@ export function makeWaterMaterial(skyUniforms, oceanTex) {
         float sunUp = smoothstep(-0.06, 0.08, L.y);
         vec3 amb = skyColor(vec3(0.0, 1.0, 0.0)) * 0.9 + skyColor(normalize(vec3(V.x, 0.15, V.z))) * 0.3;
 
-        // Reflection
         float fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
         vec3 R = reflect(-V, N); R.y = abs(R.y);
         vec3 refl = skyColor(R);
 
-        // Body colour and light scattered through thin crests.
         vec3 deep = vec3(0.003, 0.016, 0.032);
         vec3 scatter = vec3(0.01, 0.19, 0.17);
         float crest = clamp(vHeight / max(uHs * 0.45, 0.15), 0.0, 2.0);
@@ -144,25 +171,28 @@ export function makeWaterMaterial(skyUniforms, oceanTex) {
           + scatter * uSunColor * sunUp * (2.2 * crest * back + 0.18 * nv * nv)
           + scatter * amb * 0.35 * (0.3 + crest)
           + deep * uSunColor * max(dot(N, L), 0.0) * 0.6;
-
         vec3 col = mix(body, refl, fres);
 
-        // Sun glint, broadening with distance.
         float shin = mix(1400.0, 90.0, smoothstep(30.0, 2500.0, dist));
         vec3 H = normalize(L + V);
         col += uSunColor * sunUp * pow(max(dot(N, H), 0.0), shin) * shin * 0.012 * (0.4 + fres);
 
-        // Whitecaps: foam built up where crests fold, broken up with noise.
-        float foam = (texture2D(uDispA, uvA).w + texture2D(uDispB, uvB).w * uFoamB * vFadeB) * uFoamAmount;
-        float n1 = fbm(vRest * 0.45 + vec2(uTime * 0.05, 0.0));
-        float n2 = fbm(vRest * 2.3 - vec2(0.0, uTime * 0.08));
-        float tex = n1 * 0.55 + n2 * 0.45;
-        float mask = smoothstep(0.2, 0.75, foam * 1.4 - (1.0 - tex) * 0.75);
-        float haze = clamp(foam, 0.0, 1.0) * 0.25 * smoothstep(0.35, 0.7, tex);
+        // Whitecaps: instantaneous where the whole surface folds; near the
+        // boat the simulation carries them on as fading streaks, plus the wake.
+        float instant = clamp((uFoamThr - J) * 3.5, 0.0, 1.0);
+        float foam = mix(instant, max(instant, simFoam), inSim) * uFoamAmount;
+        float n1 = fbm(vRest * 0.35 + vec2(uTime * 0.04, 0.0));
+        float n2 = fbm(vRest * 1.9 - vec2(0.0, uTime * 0.07));
+        float n3 = vnoise(vRest * 6.0);
+        float tex = n1 * 0.45 + n2 * 0.4 + n3 * 0.15;
+        float mask = smoothstep(0.25, 0.7, foam * 1.3 - (1.0 - tex) * 0.8);
+        float lace = smoothstep(0.55, 0.75, tex) * clamp(foam * 1.5, 0.0, 1.0) * 0.35;
         vec3 foamCol = amb * 0.85 + uSunColor * max(dot(N, L), 0.0) * 0.75 * sunUp;
-        col = mix(col, foamCol, clamp(mask * 0.95 + haze, 0.0, 1.0));
+        // Wake: dense white at the stern, breaking into lace as it ages.
+        float wt = n2 * 0.6 + n3 * 0.4;
+        float wmask = smoothstep(0.9, 1.05, simWake * 0.8 + wt * 0.45) + smoothstep(0.66, 0.8, wt) * clamp(simWake * 2.0, 0.0, 1.0) * 0.45;
+        col = mix(col, foamCol, clamp(mask * 0.95 + lace + wmask * 0.9, 0.0, 1.0));
 
-        // Haze toward the horizon.
         float fogF = 1.0 - exp(-dist * uFog);
         col = mix(col, skyColor(normalize(vec3(-V.x, 0.0, -V.z) + vec3(0.0, 0.005, 0.0))), fogF);
 

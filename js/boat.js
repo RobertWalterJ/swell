@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildHullMesh, hullLines, HULL } from './boatphys.js';
+import { buildHullMesh, hullLines } from './boatphys.js';
 
 // Visual model of the boat, driven by BoatPhysics. A small sloop: hull,
 // cabin, mast, boom and two sails, plus a rudder that follows the helm.
@@ -45,12 +45,46 @@ function sailGeometry(points, rows = 10, cols = 8) {
   return g;
 }
 
+// A loaded glTF ship (Kenney's CC0 pirate ship) placed on the physics hull.
+// model: { scene, scale, waterline (model units), sails: [node names] }
+class ModelBoat {
+  constructor(phys, model) {
+    this.phys = phys;
+    this.group = new THREE.Group();
+    const m = model.scene;
+    m.scale.setScalar(model.scale);
+    m.rotation.y = Math.PI / 2; // model bow is +z; ours is +x
+    m.position.set(-phys.cbx, -model.waterline * model.scale - phys.comY, 0);
+    m.traverse((o) => {
+      if (o.isMesh) {
+        o.material.side = THREE.DoubleSide; // the sails are single sheets
+        o.material.roughness = 0.75;
+      }
+    });
+    this.sails = model.sails.map((n) => m.getObjectByName(n)).filter(Boolean);
+    this.sailRest = this.sails.map((n) => n.rotation.y);
+    this.group.add(m);
+  }
+
+  update() {
+    const p = this.phys;
+    this.group.position.set(p.pos[0], p.pos[1], p.pos[2]);
+    this.group.quaternion.set(p.q[1], p.q[2], p.q[3], p.q[0]);
+    // square sails are braced round to the wind
+    const brace = -p.telemetry.boom * 0.55;
+    this.sails.forEach((n, i) => { n.rotation.y = this.sailRest[i] + brace; });
+    const pw = Math.max(p.sailPower, 0.05);
+    this.sails.forEach((n) => { n.scale.y = 0.25 + 0.75 * pw; });
+  }
+}
+
 export class BoatView {
-  constructor(phys) {
+  constructor(phys, model = null) {
+    if (model) return new ModelBoat(phys, model);
     this.phys = phys;
     this.group = new THREE.Group();
     const off = [phys.cbx, phys.comY, 0];
-    const { verts, tris } = buildHullMesh(48, 12, 3);
+    const { verts, tris } = buildHullMesh(48, 12, 3, phys.spec);
 
     // Split the mesh: hull skin (smooth), deck, transom, keel.
     const skin = [], deck = [], transom = [], keel = [];
@@ -89,24 +123,25 @@ export class BoatView {
     const mat = (color, rough = 0.5, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
 
     // Cabin trunk and cockpit sole
-    const ls = hullLines(0.55);
+    const H = phys.spec, lines = (t) => hullLines(t, H);
+    const ls = lines(0.55);
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.42, 1.6), mat(0xe9e4d8, 0.6));
     cabin.position.copy(local(0.55, ls.sheer + 0.18));
     this.group.add(cabin);
     const ports = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.12, 1.62), mat(0x1b2a33, 0.15));
     ports.position.copy(local(0.55, ls.sheer + 0.24));
     this.group.add(ports);
-    const lc = hullLines(0.2);
+    const lc = lines(0.2);
     const cockpit = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.06, 1.5), mat(0x4a3a28, 0.9));
     cockpit.position.copy(local(-2.3, lc.sheer - 0.02));
     this.group.add(cockpit);
 
     // Mast, forestay and boom
-    const mastX = 1.0, deckY = hullLines(0.62).sheer + 0.4, mastH = 10.5;
+    const mastX = 1.0, deckY = lines(0.62).sheer + 0.4, mastH = 10.5;
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, mastH, 10), mat(0xc9ccd1, 0.3, 0.8));
     mast.position.copy(local(mastX, deckY + mastH / 2));
     this.group.add(mast);
-    const bow = hullLines(1);
+    const bow = lines(1);
     const stayFrom = local(bow.x - 0.05, bow.sheer), stayTo = local(mastX, deckY + mastH * 0.86);
     const stayLen = stayFrom.distanceTo(stayTo);
     const stay = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, stayLen, 4), mat(0x888888, 0.4, 0.6));
@@ -138,7 +173,7 @@ export class BoatView {
 
     // Rudder and tiller
     this.rudderPivot = new THREE.Group();
-    const lt = hullLines(0);
+    const lt = lines(0);
     this.rudderPivot.position.copy(local(lt.x - 0.08, 0));
     this.group.add(this.rudderPivot);
     const blade = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.25, 0.05), mat(0x2a2a2e, 0.5));
@@ -165,70 +200,5 @@ export class BoatView {
     const pw = Math.max(p.sailPower, 0.02);
     this.main.scale.y = pw; this.jib.scale.y = 0.4 + 0.6 * pw;
     this.rudderPivot.rotation.y = p.rudder * 0.6;
-  }
-}
-
-// Foam left by the hull: flat additive quads that ride the surface and fade.
-export class WakeFoam {
-  constructor(count = 420) {
-    this.count = count;
-    const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-    const tex = (() => {
-      const c = document.createElement('canvas'); c.width = c.height = 64;
-      const g = c.getContext('2d');
-      const grd = g.createRadialGradient(32, 32, 2, 32, 32, 31);
-      grd.addColorStop(0, 'rgba(255,255,255,0.9)'); grd.addColorStop(0.5, 'rgba(255,255,255,0.35)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
-      return new THREE.CanvasTexture(c);
-    })();
-    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffffff });
-    this.mesh = new THREE.InstancedMesh(geo, mat, count);
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.frustumCulled = false;
-    this.p = Array.from({ length: count }, () => ({ x: 0, z: 0, age: 1e9, life: 1, size: 1, vx: 0, vz: 0 }));
-    this.next = 0;
-    this.m = new THREE.Matrix4();
-    this.col = new THREE.Color();
-    this.acc = 0;
-    for (let i = 0; i < count; i++) this.mesh.setColorAt(i, new THREE.Color(0, 0, 0));
-  }
-
-  emit(x, z, vx, vz, size, life) {
-    const p = this.p[this.next];
-    this.next = (this.next + 1) % this.count;
-    Object.assign(p, { x, z, vx, vz, size, life, age: 0 });
-  }
-
-  update(dt, phys, ocean, brightness) {
-    const t = phys.telemetry, R = phys.R, P = phys.pos;
-    const speed = Math.abs(t.speed);
-    this.acc += dt * Math.min(speed, 6) * 9;
-    const body = (x, z) => [R[0] * x + R[2] * z + P[0], R[6] * x + R[8] * z + P[2]];
-    while (this.acc > 1) {
-      this.acc -= 1;
-      const half = HULL.length / 2;
-      const side = Math.random() < 0.5 ? -1 : 1;
-      // bow wave peeling off each side, and the stern wash
-      const [bx, bz] = body(half * 0.55 - phys.cbx, side * 0.9);
-      this.emit(bx, bz, R[2] * side * 0.6, R[8] * side * 0.6, 0.8 + Math.random() * 0.6, 3 + Math.random() * 2);
-      const [sx, sz] = body(-half - phys.cbx + 0.2, (Math.random() - 0.5) * 1.6);
-      this.emit(sx, sz, 0, 0, 0.9 + Math.random() * 0.8, 4 + Math.random() * 3);
-    }
-    for (let i = 0; i < this.count; i++) {
-      const p = this.p[i];
-      p.age += dt;
-      const a = p.age / p.life;
-      if (a >= 1) { this.m.makeScale(0, 0, 0); this.mesh.setMatrixAt(i, this.m); continue; }
-      p.x += p.vx * dt; p.z += p.vz * dt;
-      p.vx *= 0.98; p.vz *= 0.98;
-      const y = ocean.heightAt(p.x, p.z) + 0.03;
-      const s = p.size * (1 + a * 2.5);
-      this.m.makeScale(s, 1, s).setPosition(p.x, y, p.z);
-      this.mesh.setMatrixAt(i, this.m);
-      const f = (1 - a) * (1 - a) * 0.16 * brightness;
-      this.mesh.setColorAt(i, this.col.setRGB(f, f, f));
-    }
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.mesh.instanceColor.needsUpdate = true;
   }
 }

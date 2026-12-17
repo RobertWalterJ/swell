@@ -40,6 +40,7 @@
   .row input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
   .presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
   .presets .btn { height: 34px; padding: 0; font-size: 12px; }
+  .presets.two { grid-template-columns: 1fr 1fr; }
 
   /* helm */
   #helm { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; padding: 10px; }
@@ -82,6 +83,11 @@
 </div>
 
 <div id="panel" class="glass">
+  <h2>Ship</h2>
+  <div class="presets two">
+    <button class="btn" data-boat="galleon">Pirate ship</button>
+    <button class="btn" data-boat="sloop">Sloop</button>
+  </div>
   <h2>Sea state</h2>
   <div class="presets">
     <button class="btn" data-preset="calm">Calm</button>
@@ -96,6 +102,11 @@
   <label class="row">Height <output id="swellV"></output><input id="swell" type="range" min="0" max="4" step="0.1"></label>
   <label class="row">From <output id="swellFromV"></output><input id="swellFrom" type="range" min="0" max="359" step="1"></label>
   <label class="row">Period <output id="swellPeriodV"></output><input id="swellPeriod" type="range" min="5" max="18" step="1"></label>
+  <h2>Rolling waves</h2>
+  <label class="row">Height <output id="rollHeightV"></output><input id="rollHeight" type="range" min="0" max="7" step="0.1"></label>
+  <label class="row">Length <output id="rollLengthV"></output><input id="rollLength" type="range" min="40" max="220" step="5"></label>
+  <label class="row">From <output id="rollFromV"></output><input id="rollFrom" type="range" min="0" max="359" step="1"></label>
+  <label class="row">Sharpness <output id="rollSharpV"></output><input id="rollSharp" type="range" min="0" max="0.95" step="0.05"></label>
   <h2>Surface</h2>
   <label class="row">Choppiness <output id="chopV"></output><input id="chop" type="range" min="0" max="1.6" step="0.05"></label>
   <label class="row">Whitecaps <output id="foamV"></output><input id="foam" type="range" min="0" max="1" step="0.05"></label>
@@ -109,7 +120,8 @@
   <p><b>Helm:</b> hold <kbd>A</kbd> / <kbd>D</kbd> or the arrow buttons to put the tiller over. It centres when you let go.</p>
   <p><b>Sails:</b> <kbd>W</kbd> trims in for more power, <kbd>S</kbd> eases and spills wind. Sails trim themselves to the wind; you can't sail closer than about 30° to it.</p>
   <p><b>Camera:</b> drag to orbit, scroll or pinch to zoom.</p>
-  <p>The sea is a JONSWAP wind-wave spectrum plus a swell, summed with FFTs. Whitecaps form where crests fold over. The boat floats on the same water you see.</p>
+  <p>Pirate ship model: Pirate Kit by Kenney (kenney.nl), CC0.</p>
+  <p>The sea is a JONSWAP wind-wave spectrum plus a swell, summed with FFTs. Big rolling waves are added on top. Whitecaps form wherever the combined surface folds, and the hull pushes up its own bow wave and wake.</p>
 </div>
 
 <div id="helm" class="glass">

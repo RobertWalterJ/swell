@@ -11,23 +11,39 @@
 
 const RHO = 1025, G = 9.81, RHO_AIR = 1.225;
 
-export const HULL = { length: 8.6, beam: 2.7 };
+// Hull specifications. Design coordinates: metres, waterline at y = 0.
+export const SPECS = {
+  sloop: {
+    length: 8.6, beam: 2.7, depth: 0.42, sheer: 0.78, sheerRise: 0.32,
+    keel: { x: [-0.55, 0.45], y: [-1.55, -0.5], t: 0.06 },
+    comY: -1.0, sailArea: 34, ce: [0.25, 4.2], rudder: { x: -4.4, y: -0.6, area: 0.45 },
+    roll: 0.95, yaw: 5.0, pitch: 5.2,
+  },
+  // Sized to Kenney's CC0 pirate ship model at 1.5 m per model unit.
+  galleon: {
+    length: 16.5, beam: 6.2, depth: 1.5, sheer: 2.1, sheerRise: 1.4,
+    keel: { x: [-6.5, 5.5], y: [-2.1, -1.2], t: 0.25 },
+    comY: -1.5, sailArea: 320, ce: [0.4, 8.0], rudder: { x: -8.4, y: -1.2, area: 2.2 },
+    roll: 4.0, yaw: 22, pitch: 23,
+  },
+};
+export let HULL = SPECS.sloop;
 
 // Hull lines: half-beam, canoe-body depth and sheer height at station s
 // (0 = transom, 1 = stem).
-export function hullLines(s) {
-  const B = HULL.beam / 2;
+export function hullLines(s, H = HULL) {
+  const B = H.beam / 2;
   const t = (s - 0.42) / (s < 0.42 ? 0.62 : 0.58);
   const b = B * Math.sqrt(Math.max(0, 1 - t * t));
   const u = (s - 0.45) / (s < 0.45 ? 0.75 : 0.6);
-  const d = 0.06 + 0.36 * Math.sqrt(Math.max(0, 1 - u * u));
-  const sheer = 0.78 + 0.32 * s * s - 0.06 * Math.sin(Math.PI * s);
-  return { x: -HULL.length / 2 + s * HULL.length, b, d, sheer };
+  const d = H.depth * (0.14 + 0.86 * Math.sqrt(Math.max(0, 1 - u * u)));
+  const sheer = H.sheer + H.sheerRise * s * s - 0.08 * H.sheer * Math.sin(Math.PI * s);
+  return { x: -H.length / 2 + s * H.length, b, d, sheer };
 }
 
 // Half-section points from keel (centreline) to sheer, starboard side.
-export function sectionPoints(s, below, above) {
-  const { x, b, d, sheer } = hullLines(s);
+export function sectionPoints(s, below, above, H = HULL) {
+  const { x, b, d, sheer } = hullLines(s, H);
   const pts = [];
   const e = 2.6; // superellipse exponent: firm bilge
   for (let i = 0; i <= below; i++) {
@@ -43,12 +59,12 @@ export function sectionPoints(s, below, above) {
 }
 
 // Closed triangle mesh of the hull (topsides, deck, transom) plus the keel.
-export function buildHullMesh(stations, below, above) {
+export function buildHullMesh(stations, below, above, H = HULL) {
   const verts = [], tris = [];
   const grid = [];
   for (let i = 0; i <= stations; i++) {
     const s = i / stations;
-    const half = sectionPoints(s, below, above);
+    const half = sectionPoints(s, below, above, H);
     // port sheer -> keel -> starboard sheer
     const row = [];
     for (let j = half.length - 1; j >= 1; j--) row.push([half[j][0], half[j][1], -half[j][2]]);
@@ -67,7 +83,7 @@ export function buildHullMesh(stations, below, above) {
   }
   // transom: fan from its centre
   const tc = verts.length;
-  const lt = hullLines(0);
+  const lt = hullLines(0, H);
   verts.push([lt.x, (lt.sheer - lt.d) / 2, 0]);
   for (let j = 0; j < cols - 1; j++) tris.push([tc, grid[0][j], grid[0][j + 1]]);
   tris.push([tc, grid[0][cols - 1], grid[0][0]]);
@@ -75,7 +91,7 @@ export function buildHullMesh(stations, below, above) {
   const hullTriCount = tris.length;
   // keel fin as a thin closed box
   const k0 = verts.length;
-  const kx = [-0.55, 0.45], ky = [-1.55, -0.5], kz = [-0.06, 0.06];
+  const kx = H.keel.x, ky = H.keel.y, kz = [-H.keel.t, H.keel.t];
   for (const x of kx) for (const y of ky) for (const z of kz) verts.push([x, y, z]);
   const box = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
   for (const [a, b, c, d] of box) tris.push([k0 + a, k0 + b, k0 + c], [k0 + a, k0 + c, k0 + d]);
@@ -92,8 +108,8 @@ export function buildHullMesh(stations, below, above) {
     nx /= len; ny /= len; nz /= len;
     const cx = (p[0] + q[0] + r[0]) / 3, cy = (p[1] + q[1] + r[1]) / 3, cz = (p[2] + q[2] + r[2]) / 3;
     const ref = idx < hullTriCount
-      ? [Math.min(Math.max(cx, -HULL.length / 2 + 0.6), HULL.length / 2 - 0.9), 0.15, 0]
-      : [-0.05, -1.025, 0];
+      ? [Math.min(Math.max(cx, -H.length / 2 + 0.07 * H.length), H.length / 2 - 0.1 * H.length), 0.2 * H.sheer, 0]
+      : [(kx[0] + kx[1]) / 2, (ky[0] + ky[1]) / 2, 0];
     if (nx * (cx - ref[0]) + ny * (cy - ref[1]) + nz * (cz - ref[2]) < 0) {
       out.push([t[0], t[2], t[1]]);
     } else out.push(t);
@@ -110,15 +126,17 @@ function quatToMat(q, m) {
 }
 
 export class BoatPhysics {
-  constructor(ocean) {
+  constructor(ocean, spec = SPECS.sloop) {
     this.ocean = ocean;
-    const mesh = buildHullMesh(12, 4, 2);
+    this.spec = spec;
+    HULL = spec;
+    const mesh = buildHullMesh(12, 4, 2, spec);
     this.tris = mesh.tris;
     this.nv = mesh.verts.length;
 
     // Position the centre of mass low (ballast keel), then find mass and
     // trim from the design waterline in still water.
-    this.comY = -1.0;
+    this.comY = spec.comY;
     const flat = { surfaceAt: (x, z, o) => { o[0] = 0; o[1] = o[2] = o[3] = 0; return o; } };
     this.local = new Float32Array(this.nv * 3);
     mesh.verts.forEach((p, i) => { this.local[i * 3] = p[0]; this.local[i * 3 + 1] = p[1] - this.comY; this.local[i * 3 + 2] = p[2]; });
@@ -136,15 +154,15 @@ export class BoatPhysics {
     for (let i = 0; i < this.nv; i++) this.local[i * 3] -= cbx;
     this.cbx = cbx;
     const m = this.mass;
-    this.inertia = [m * 0.95, m * 5.0, m * 5.2]; // roll, yaw, pitch
+    this.inertia = [m * spec.roll, m * spec.yaw, m * spec.pitch]; // roll, yaw, pitch
 
     // Controls and rig
     this.rudder = 0;          // -1..1 (positive turns to starboard)
     this.sailPower = 1;       // 0..1 sheet / reef
-    this.sailArea = 34;
-    this.ceLocal = [0.25 - cbx, 4.2 - this.comY, 0];
-    this.rudderLocal = [-HULL.length / 2 - 0.1 - cbx, -0.6 - this.comY, 0];
-    this.rudderArea = 0.45;
+    this.sailArea = spec.sailArea;
+    this.ceLocal = [spec.ce[0] - cbx, spec.ce[1] - this.comY, 0];
+    this.rudderLocal = [spec.rudder.x - cbx, spec.rudder.y - this.comY, 0];
+    this.rudderArea = spec.rudder.area;
     this.wind = [0, 0, 0];    // true wind velocity, m/s
     this.telemetry = { speed: 0, heel: 0, pitch: 0, awa: 0, aws: 0, boom: 0, submerged: 0 };
   }

@@ -1,24 +1,29 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/OrbitControls.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Ocean } from './ocean.js';
 import { makeSkyUniforms, makeSkyDome, sunFrom } from './sky.js';
 import { makeWaterGeometry, makeWaterMaterial, OceanTextures } from './water.js';
+import { makeOceanUniforms, syncOceanUniforms } from './oceanglsl.js';
+import { Interaction } from './interact.js';
 import { BoatPhysics } from './boatphys.js';
-import { BoatView, WakeFoam } from './boat.js';
+import { BoatView } from './boat.js';
+import { SPECS } from './boatphys.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const KN = 0.514444; // m/s per knot
 const STORE = 'swell:settings';
 
 // Compass convention: north is -z, east is +x. Directions are "from".
 const DEFAULTS = {
-  wind: 14, windFrom: 250, swell: 1.0, swellFrom: 220, swellPeriod: 10,
-  chop: 1.0, foam: 0.6, sunElev: 18, sunAz: 235, clouds: 0.45,
+  wind: 14, windFrom: 250, swell: 0.6, swellFrom: 220, swellPeriod: 10,
+  rollHeight: 1.6, rollLength: 90, rollFrom: 235, rollSharp: 0.55,
+  chop: 1.0, foam: 0.6, sunElev: 18, sunAz: 235, clouds: 0.45, boat: 'galleon',
 };
 const PRESETS = {
-  calm:   { wind: 5,  swell: 0.4, swellPeriod: 12, chop: 0.7, foam: 0.4, clouds: 0.2 },
-  breezy: { wind: 14, swell: 1.0, swellPeriod: 10, chop: 1.0, foam: 0.6, clouds: 0.45 },
-  fresh:  { wind: 22, swell: 1.6, swellPeriod: 11, chop: 1.15, foam: 0.75, clouds: 0.6 },
-  gale:   { wind: 34, swell: 2.6, swellPeriod: 13, chop: 1.3, foam: 0.9, clouds: 0.85 },
+  calm:   { wind: 5,  swell: 0.3, swellPeriod: 12, chop: 0.7, foam: 0.4, clouds: 0.2, rollHeight: 0.8, rollLength: 110, rollSharp: 0.35 },
+  breezy: { wind: 14, swell: 0.6, swellPeriod: 10, chop: 1.0, foam: 0.6, clouds: 0.45, rollHeight: 1.6, rollLength: 90, rollSharp: 0.55 },
+  fresh:  { wind: 22, swell: 1.0, swellPeriod: 11, chop: 1.15, foam: 0.75, clouds: 0.6, rollHeight: 2.8, rollLength: 110, rollSharp: 0.7 },
+  gale:   { wind: 34, swell: 1.6, swellPeriod: 13, chop: 1.3, foam: 0.9, clouds: 0.85, rollHeight: 5.0, rollLength: 150, rollSharp: 0.7 },
 };
 
 let S = { ...DEFAULTS };
@@ -36,7 +41,6 @@ function oceanParams() {
     windSpeed: S.wind * KN, windDir: towardAngle(S.windFrom), fetch: 150000, windSpread: 6,
     swellHeight: S.swell, swellDir: towardAngle(S.swellFrom), swellPeriod: S.swellPeriod, swellSpread: 24,
     chop: S.chop,
-    foamThreshold: 0.79 + 0.1 * S.foam, foamLife: 1.2 + 2.4 * S.foam,
   };
 }
 
@@ -63,7 +67,11 @@ const oceanTex = new OceanTextures(renderer, ocean);
 const skyU = makeSkyUniforms();
 const sky = makeSkyDome(skyU);
 scene.add(sky);
-const waterMat = makeWaterMaterial(skyU, oceanTex);
+const oceanU = makeOceanUniforms(oceanTex);
+const sim = new Interaction(renderer, oceanU);
+const waterMat = makeWaterMaterial(skyU, oceanU, sim);
+const foamThr = () => 0.6 + 0.16 * S.foam;
+const foamLife = () => 1.2 + 2.4 * S.foam;
 const water = new THREE.Mesh(makeWaterGeometry(), waterMat);
 water.frustumCulled = false;
 scene.add(water);
@@ -73,11 +81,45 @@ scene.add(sunLight);
 const hemi = new THREE.HemisphereLight(0x9fc3e6, 0x0b2a3a, 0.8);
 scene.add(hemi);
 
-const phys = new BoatPhysics(ocean);
-const boat = new BoatView(phys);
+// The ship: Kenney's CC0 pirate ship model, or the built-in sloop.
+// The model is stored as glTF JSON with its geometry embedded (base64), a
+// form every static host will serve. Rebuild the binary .glb in memory so
+// the loader never has to fetch a data: URL.
+function gltfJsonToGlb(json) {
+  const buf = json.buffers[0];
+  const bin = Uint8Array.from(atob(buf.uri.split(',')[1]), (c) => c.charCodeAt(0));
+  delete buf.uri;
+  const enc = new TextEncoder();
+  let text = enc.encode(JSON.stringify(json));
+  const jsonLen = Math.ceil(text.length / 4) * 4, binLen = Math.ceil(bin.length / 4) * 4;
+  const out = new Uint8Array(12 + 8 + jsonLen + 8 + binLen);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, 0x46546c67, true); dv.setUint32(4, 2, true); dv.setUint32(8, out.length, true);
+  dv.setUint32(12, jsonLen, true); dv.setUint32(16, 0x4e4f534a, true);
+  out.fill(0x20, 20, 20 + jsonLen); out.set(text, 20);
+  const b0 = 20 + jsonLen;
+  dv.setUint32(b0, binLen, true); dv.setUint32(b0 + 4, 0x004e4942, true);
+  out.set(bin, b0 + 8);
+  return out.buffer;
+}
+
+async function loadShip() {
+  try {
+    const dir = './assets/ships/';
+    const json = await (await fetch(dir + 'ship-pirate-large.gltf.json')).json();
+    const gltf = await new GLTFLoader().parseAsync(gltfJsonToGlb(json), dir);
+    return { scene: gltf.scene, scale: 1.5, waterline: 1.2, sails: ['sail-a', 'sail-b'] };
+  } catch (e) {
+    console.warn('Ship model failed to load; using the sloop', e);
+    return null;
+  }
+}
+const model = S.boat === 'galleon' ? await loadShip() : null;
+const spec = model ? SPECS.galleon : SPECS.sloop;
+const phys = new BoatPhysics(ocean, spec);
+const boat = new BoatView(phys, model);
 scene.add(boat.group);
-const wake = new WakeFoam();
-scene.add(wake.mesh);
+if (model) { controls.minDistance = 14; camera.position.set(-40, 13, 26); }
 
 // Start on a beam reach.
 {
@@ -88,14 +130,14 @@ scene.add(wake.mesh);
 
 function applyEnvironment() {
   ocean.set(oceanParams());
+  ocean.setRolling({ height: S.rollHeight, length: S.rollLength, dir: towardAngle(S.rollFrom), sharp: S.rollSharp });
+  waterMat.uniforms.uFoamThr.value = foamThr();
   const wd = towardAngle(S.windFrom);
   phys.wind = [Math.cos(wd) * S.wind * KN, 0, Math.sin(wd) * S.wind * KN];
   sunFrom(S.sunElev, S.sunAz - 90, skyU.uSunDir.value, skyU.uSunColor.value);
   skyU.uCloud.value = S.clouds;
   skyU.uCloudWind.value.set(Math.cos(wd), Math.sin(wd)).multiplyScalar(0.0004 * (4 + S.wind * 0.3));
-  waterMat.uniforms.uFoamAmount.value = 0.5 + 0.6 * S.foam;
-  // short chop only breaks once the wind has some weight in it
-  waterMat.uniforms.uFoamB.value = THREE.MathUtils.smoothstep(S.wind, 8, 25) * 0.7;
+  waterMat.uniforms.uFoamAmount.value = 0.7 + 0.5 * S.foam;
   const day = THREE.MathUtils.smoothstep(S.sunElev, -6, 12);
   sunLight.color.copy(skyU.uSunColor.value).multiplyScalar(0.8);
   sunLight.position.copy(skyU.uSunDir.value).multiplyScalar(100);
@@ -111,6 +153,10 @@ const sliders = [
   ['swell', (v) => `${(+v).toFixed(1)} m`],
   ['swellFrom', (v) => `${v}° ${compass(v)}`],
   ['swellPeriod', (v) => `${v} s`],
+  ['rollHeight', (v) => `${(+v).toFixed(1)} m`],
+  ['rollLength', (v) => `${v} m`],
+  ['rollFrom', (v) => `${v}° ${compass(v)}`],
+  ['rollSharp', (v) => (+v).toFixed(2)],
   ['chop', (v) => (+v).toFixed(2)],
   ['foam', (v) => (+v).toFixed(2)],
   ['sunElev', (v) => `${v}°`],
@@ -138,6 +184,10 @@ document.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('cl
 }));
 $('panelToggle').addEventListener('click', () => document.body.classList.toggle('panel-open'));
 $('helpToggle').addEventListener('click', () => document.body.classList.toggle('help-open'));
+document.querySelectorAll('[data-boat]').forEach((b) => {
+  b.classList.toggle('on', b.dataset.boat === (model ? 'galleon' : 'sloop'));
+  b.addEventListener('click', () => { S.boat = b.dataset.boat; save(); location.reload(); });
+});
 syncUI();
 applyEnvironment();
 
@@ -179,6 +229,7 @@ resize();
 
 const hud = { speed: $('hSpeed'), hdg: $('hHdg'), heel: $('hHeel'), awa: $('hAwa'), hs: $('hHs'), sail: $('hSail'), helm: $('hHelm') };
 let last = performance.now(), frame = 0, hsCache = 0;
+const restTmp = [0, 0];
 const prevTarget = new THREE.Vector3(0, 1, 0);
 
 function significantHeight() {
@@ -189,20 +240,39 @@ function significantHeight() {
     for (let i = 0; i < n; i++) { const h = c.disp[i * 4 + 1]; s += h * h; }
     v += s / n;
   }
+  for (const g of ocean.gerstner) v += (g.A * g.A) / 2;
   return 4 * Math.sqrt(v);
+}
+
+function stepWorld(dt) {
+  controlsStep(dt);
+  ocean.update(dt);
+  phys.update(dt);
+  syncOceanUniforms(oceanU, ocean);
+  {
+    const t = phys.telemetry;
+    const rp = ocean.restPoint(phys.pos[0], phys.pos[2], restTmp);
+    sim.update(dt, { x: rp[0], z: rp[1] }, {
+      x: rp[0], z: rp[1], fx: Math.cos(t.heading), fz: Math.sin(t.heading),
+      vx: phys.vel[0], vz: phys.vel[2], draft: spec.depth * 1.3, heave: phys.vel[1],
+      halfL: spec.length / 2, halfB: spec.beam / 2,
+    }, foamThr(), foamLife());
+    waterMat.uniforms.uSim.value = sim.texture;
+    const wu = waterMat.uniforms;
+    wu.uHullPos.value.set(phys.pos[0], phys.pos[2]);
+    wu.uHullFwd.value.set(Math.cos(t.heading), Math.sin(t.heading));
+    wu.uHullHalf.value.set(spec.length / 2, spec.beam / 2);
+    wu.uHullDeck.value = phys.pos[1] - spec.comY + spec.sheer * 0.9;
+  }
+  skyU.uTime.value += dt;
 }
 
 function tick(now) {
   const dt = Math.min((now - last) / 1000, 1 / 20);
   last = now;
-  controlsStep(dt);
-  ocean.update(dt);
+  stepWorld(dt);
   oceanTex.update();
-  phys.update(dt);
   boat.update();
-  const day = THREE.MathUtils.smoothstep(S.sunElev, -6, 10);
-  wake.update(dt, phys, ocean, 0.25 + 0.75 * day);
-  skyU.uTime.value += dt;
 
   // Water grid follows the camera in coarse steps.
   const snap = 8;
@@ -241,4 +311,6 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
-window.__swell = { ocean, phys, camera, controls, S };
+// Test hook: advance the world without drawing (for slow software renderers).
+const fastForward = (sec) => { for (let t = 0; t < sec; t += 1 / 60) { stepWorld(1 / 60); if ((t * 60 | 0) % 10 === 0) oceanTex.update(); } oceanTex.update(); prevTarget.set(phys.pos[0], phys.pos[1] + 1.4, phys.pos[2]); };
+window.__swell = { ocean, phys, camera, controls, S, sim, fastForward };

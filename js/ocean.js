@@ -98,10 +98,9 @@ export class Cascade {
     }
     this.re = [0, 1, 2, 3].map(() => new Float32Array(N));
     this.im = [0, 1, 2, 3].map(() => new Float32Array(N));
-    this.disp = new Float32Array(N * 4);  // dx, h, dz, foam
+    this.disp = new Float32Array(N * 4);  // dx, h, dz, dDx/dz
     this.prev = new Float32Array(N * 4);  // last frame's disp, for velocity
     this.deriv = new Float32Array(N * 4); // slope x, slope z, dDx/dx, dDz/dz
-    this.jac = new Float32Array(N);
     const dk = (2 * Math.PI) / L;
     for (let j = 0; j < n; j++) {
       const mz = j < n / 2 ? j : j - n;
@@ -142,7 +141,7 @@ export class Cascade {
     }
   }
 
-  update(t, dt, chop, foamCfg) {
+  update(t, chop) {
     const n = this.n, N = n * n;
     this.prev.set(this.disp);
     const [r0, r1, r2, r3] = this.re, [i0, i1, i2, i3] = this.im;
@@ -176,19 +175,14 @@ export class Cascade {
     // Tessendorf's D points so that a positive scale flattens crests; flip it
     // so that more chop gives sharper crests and broader troughs.
     const lam = -chop;
-    const decay = Math.exp(-dt / Math.max(foamCfg.life, 0.05));
     const D = this.disp, V = this.deriv;
     for (let idx = 0; idx < N; idx++) {
-      const dx = lam * r0[idx], dz = lam * i0[idx];
-      const dxx = lam * r3[idx], dzz = lam * i3[idx], dxz = lam * i1[idx];
-      const J = (1 + dxx) * (1 + dzz) - dxz * dxz;
-      this.jac[idx] = J;
-      const fresh = Math.min(Math.max((foamCfg.threshold - J) * foamCfg.gain, 0), 1);
       const o = idx * 4;
-      D[o] = dx; D[o + 1] = r1[idx]; D[o + 2] = dz;
-      D[o + 3] = Math.max(D[o + 3] * decay, fresh);
-      V[o] = r2[idx]; V[o + 1] = i2[idx]; V[o + 2] = dxx; V[o + 3] = dzz;
+      D[o] = lam * r0[idx]; D[o + 1] = r1[idx]; D[o + 2] = lam * i0[idx]; D[o + 3] = lam * i1[idx];
+      V[o] = r2[idx]; V[o + 1] = i2[idx]; V[o + 2] = lam * r3[idx]; V[o + 3] = lam * i3[idx];
     }
+    // Whitecaps are not decided here: the folding test needs every cascade
+    // and the rolling swell added together, so it runs on the GPU.
   }
 
   // Bilinear sample of the displacement field (dx, h, dz) at a grid-space point.
@@ -210,14 +204,16 @@ export class Cascade {
 export class Ocean {
   constructor(params) {
     this.params = { ...params };
-    // Large cascade for swell and wind sea, small one for chop. Their
-    // wavenumber bands do not overlap, so energy is not counted twice.
-    // Patch sizes are deliberately non-commensurate to hide tiling.
-    const split = 0.55;
+    // Three cascades with non-overlapping wavenumber bands, so no energy is
+    // counted twice. Each band keeps its shortest wave at 8 or more texels so
+    // it is drawn smoothly, not aliased. Patch sizes are non-commensurate to
+    // hide tiling. The smallest cascade is mostly surface detail (normals).
     this.cascades = [
-      new Cascade(128, 517, 0, split, 1337),
-      new Cascade(64, 63, split, 40, 7331),
+      new Cascade(128, 517, 0, 0.2, 1337),     // swell and wind sea, 31 m and up
+      new Cascade(64, 61, 0.2, 0.8, 7331),     // 8 to 31 m
+      new Cascade(64, 13.7, 0.8, 30, 4242),    // chop and ripples, 0.2 to 8 m
     ];
+    this.gerstner = [];
     this.time = 0;
     this._tmp = [0, 0, 0];
     this.rebuild();
@@ -237,9 +233,37 @@ export class Ocean {
     this.time += dt;
     this.lastDt = dt;
     this.frames = (this.frames || 0) + 1;
-    const p = this.params;
-    for (const c of this.cascades) {
-      c.update(this.time, dt, p.chop, { threshold: p.foamThreshold, gain: 3, life: p.foamLife });
+    for (const c of this.cascades) c.update(this.time, this.params.chop);
+  }
+
+  // Art-directed rolling swell: a handful of long-crested Gerstner waves on
+  // top of the spectrum, the way stylised game oceans get their big hills.
+  // Steepness is shared out so the crests sharpen but never loop over.
+  setRolling({ height, length, dir, sharp }) {
+    const rel = [1.0, 0.77, 0.61, 1.29, 0.5, 0.88];
+    const ang = [0, 13, -17, -7, 26, -30];
+    const wgt = [1.0, 0.55, 0.38, 0.5, 0.22, 0.32];
+    const wsum = wgt.reduce((a, b) => a + b, 0);
+    const phase = [0, 1.7, 4.1, 2.9, 5.3, 0.8];
+    this.gerstner = [];
+    if (height <= 0.01) return;
+    rel.forEach((r, i) => {
+      const lambda = length * r;
+      const k = (2 * Math.PI) / lambda;
+      const a = dir + (ang[i] * Math.PI) / 180;
+      const A = (height / 2) * (wgt[i] / wsum) * 1.7;
+      const Q = Math.min(sharp / (k * A * rel.length), 1 / (k * A));
+      this.gerstner.push({ dx: Math.cos(a), dz: Math.sin(a), k, A, w: Math.sqrt(G * k), Q, ph: phase[i] });
+    });
+  }
+
+  _addGerstner(x, z, t, out) {
+    for (const g of this.gerstner) {
+      const th = g.k * (g.dx * x + g.dz * z) - g.w * t + g.ph;
+      const c = Math.cos(th), s = Math.sin(th);
+      out[0] += g.Q * g.A * g.dx * c;
+      out[1] += g.A * s;
+      out[2] += g.Q * g.A * g.dz * c;
     }
   }
 
@@ -247,12 +271,14 @@ export class Ocean {
   displacement(x, z, out) {
     out[0] = out[1] = out[2] = 0;
     for (const c of this.cascades) c.sample(x, z, out);
+    this._addGerstner(x, z, this.time, out);
     return out;
   }
 
   displacementPrev(x, z, out) {
     out[0] = out[1] = out[2] = 0;
     for (const c of this.cascades) c.sample(x, z, out, c.prev);
+    this._addGerstner(x, z, this.time - (this.lastDt || 0), out);
     return out;
   }
 
