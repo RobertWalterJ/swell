@@ -2,158 +2,400 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<meta name="theme-color" content="#0b2233">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#071016">
+<meta name="mobile-web-app-capable" content="yes">
 <title>Swell</title>
-<meta name="claude:search" content="A 3D ocean simulator with a small sailing boat you can steer. Wind waves, swell and whitecaps are generated from a wave spectrum, and the boat floats, heels and rolls on the same water. Sliders set wind, swell, choppiness, water clarity, sun and cloud, with presets from calm to storm, and an island with surf breaking on its beach. A sailing sandbox in the browser, like a lightweight ocean-rendering demo.">
+<meta name="claude:search" content="A 3D sailing game in the browser on a simulated ocean. Wind waves, swell and whitecaps come from a wave spectrum, and the ship floats, heels and rolls on the same water. The helm is a facsimile of real yacht kit: a wind instrument with close-hauled sectors, a chartplotter with AIS, a depth sounder and an autopilot keypad. Walk the deck, swim ashore to an island with surf, and watch a Great Lakes freighter steam past. Works on phones with a wheel, mainsheet lever and joystick.">
 <style>
+  @font-face { font-family: Plex; src: url(assets/fonts/IBMPlexSansCondensed-400.woff2) format('woff2'); font-weight: 400; font-display: swap; }
+  @font-face { font-family: Plex; src: url(assets/fonts/IBMPlexSansCondensed-500.woff2) format('woff2'); font-weight: 500; font-display: swap; }
+  @font-face { font-family: Plex; src: url(assets/fonts/IBMPlexSansCondensed-600.woff2) format('woff2'); font-weight: 600; font-display: swap; }
+  @font-face { font-family: Plex; src: url(assets/fonts/IBMPlexSansCondensed-700.woff2) format('woff2'); font-weight: 700; font-display: swap; }
+  @font-face { font-family: Fraunces; src: url(assets/fonts/Fraunces-600.woff2) format('woff2'); font-weight: 600; font-display: swap; }
+  @font-face { font-family: Fraunces; src: url(assets/fonts/Fraunces-500i.woff2) format('woff2'); font-weight: 500; font-style: italic; font-display: swap; }
+
   :root {
-    --ink: #eef3f6; --dim: #9fb3c0; --glass: rgba(9, 24, 36, 0.62); --edge: rgba(255, 255, 255, 0.12);
-    --accent: #5fd0c0; --warn: #f2b45c;
-    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    /* instrument glass and type */
+    --glass: rgba(5, 11, 15, 0.78); --glass-hi: rgba(10, 20, 26, 0.92); --line: rgba(236, 242, 240, 0.14); --line-hi: rgba(236, 242, 240, 0.28);
+    --ink: #eef2ef; --dim: #9fb0b2; --faint: #66777b;
+    --port: #e5484d; --stbd: #3dd68c; --amber: #ffb224; --tw: #5ec8ff; --ap: #ffb224;
+    --sheet: #0a1317; --sheet-card: #101c21;
+    --safe-t: env(safe-area-inset-top, 0px); --safe-r: env(safe-area-inset-right, 0px); --safe-b: env(safe-area-inset-bottom, 0px); --safe-l: env(safe-area-inset-left, 0px);
+    --m: 18px;
+    font-family: Plex, "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+    -webkit-text-size-adjust: 100%;
   }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b2233; color: var(--ink); }
+  body.night { --ink: #ff5a4a; --dim: #b03a30; --faint: #6a231d; --line: rgba(255, 70, 60, 0.18); --line-hi: rgba(255, 70, 60, 0.34); --stbd: #ff5a4a; --tw: #ff8a7a; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #071016; color: var(--ink); overscroll-behavior: none; }
+  button { font: inherit; color: inherit; }
   #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-  .glass { background: var(--glass); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid var(--edge); border-radius: 14px; }
+  .num { font-variant-numeric: tabular-nums; }
+  .cap { font-size: 10px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
 
-  /* top bar */
-  #top { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; gap: 8px; align-items: flex-start; pointer-events: none; }
-  #top > * { pointer-events: auto; }
-  .btn { appearance: none; border: 1px solid var(--edge); background: var(--glass); color: var(--ink); border-radius: 12px; height: 42px; min-width: 42px; padding: 0 12px; font: 600 14px/1 inherit; cursor: pointer; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
-  .btn:active, .btn.on { background: rgba(95, 208, 192, 0.35); }
-  .brand { font: 700 15px/42px inherit; letter-spacing: 0.08em; text-transform: uppercase; padding: 0 12px; }
+  /* --- HUD frame --------------------------------------------------------- */
+  #hud { position: fixed; inset: 0; pointer-events: none; transition: opacity 0.25s; }
+  #hud > * { position: absolute; }
+  body.hud-off #hud, body.title #hud { opacity: 0; }
+  body.hud-off #hud *, body.title #hud * { pointer-events: none !important; }
+  .inst { background: var(--glass); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); transition: opacity 0.3s; }
+  body.foot .helm-only { opacity: 0; pointer-events: none !important; }
+  body.foot .dimfoot { opacity: 0.32; }
+  body:not(.foot) .foot-only { opacity: 0; pointer-events: none !important; }
 
-  /* instruments */
-  #hud { margin-left: auto; display: grid; grid-template-columns: repeat(5, auto); gap: 2px 14px; padding: 8px 14px; }
-  .k { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
-  .v { font: 600 17px/1.2 ui-monospace, "SF Mono", Menlo, monospace; font-variant-numeric: tabular-nums; }
-  #hSpeed { font-size: 22px; color: var(--accent); }
+  /* compass tape */
+  #tape { top: calc(var(--safe-t) + 14px); left: 50%; transform: translateX(-50%); width: min(560px, 46vw); height: 48px; padding: 0; overflow: hidden; }
+  #tape canvas { width: 100%; height: 100%; display: block; }
 
-  /* settings panel */
-  #panel { position: fixed; top: 64px; left: 12px; width: 300px; max-height: calc(100% - 180px); overflow-y: auto; padding: 14px; transform: translateX(-120%); transition: transform 0.25s ease; }
-  body.panel-open #panel { transform: none; }
-  #panel h2 { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); margin: 14px 0 6px; }
-  #panel h2:first-child { margin-top: 0; }
-  .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 8px 0; font-size: 13px; }
-  .row output { color: var(--dim); font-variant-numeric: tabular-nums; }
-  .row input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
-  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-  .presets .btn { height: 34px; padding: 0; font-size: 12px; }
-  .presets.two { grid-template-columns: 1fr 1fr; }
+  /* status + alarms, top left */
+  #status { top: calc(var(--safe-t) + 14px); left: calc(var(--safe-l) + var(--m)); display: grid; gap: 8px; justify-items: start; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px 0 10px; border-radius: 17px; background: var(--glass); border: 1px solid var(--line); font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+  .chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--stbd); box-shadow: 0 0 8px var(--stbd); }
+  .chip.ap i { background: var(--ap); box-shadow: 0 0 8px var(--ap); }
+  .chip b { font-weight: 700; color: var(--ap); }
+  .alarm { background: rgba(60, 30, 0, 0.82); border-color: rgba(255, 178, 36, 0.6); color: #ffd58a; animation: pulse 1.1s ease-in-out infinite; }
+  .alarm.red { background: rgba(70, 8, 10, 0.85); border-color: rgba(229, 72, 77, 0.7); color: #ffb3b5; }
+  .alarm i { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+  .alarm.red i { background: var(--port); box-shadow: 0 0 10px var(--port); }
+  @keyframes pulse { 50% { opacity: 0.55; } }
 
-  /* helm */
-  #helm { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; padding: 10px; }
-  #helm .btn { height: 54px; min-width: 64px; font-size: 20px; touch-action: none; user-select: none; -webkit-user-select: none; }
-  .gauge { width: 140px; display: grid; gap: 6px; }
-  .bar { position: relative; height: 6px; background: rgba(255,255,255,0.12); border-radius: 3px; overflow: hidden; }
-  #hSail { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
-  #hHelm { position: absolute; top: -3px; width: 4px; height: 12px; margin-left: -2px; background: var(--warn); border-radius: 2px; }
-  .helmbar { overflow: visible; }
-  #helm .btn.act { font-size: 13px; min-width: 84px; }
-  #prompt { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); padding: 6px 12px; font-size: 13px; display: none; white-space: nowrap; }
-  #prompt.show { display: block; }
+  /* top-right buttons */
+  #tools { top: calc(var(--safe-t) + 14px); right: calc(var(--safe-r) + var(--m)); display: flex; gap: 8px; pointer-events: auto; }
+  .ib { pointer-events: auto; appearance: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; background: var(--glass); border: 1px solid var(--line); cursor: pointer; padding: 0; }
+  .ib svg { width: 20px; height: 20px; stroke: var(--ink); fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .ib:hover { border-color: var(--line-hi); }
+  .ib.on { border-color: var(--amber); }
+  .ib:active { transform: scale(0.96); }
 
-  #help { position: fixed; right: 12px; top: 120px; width: 280px; padding: 14px; font-size: 13px; line-height: 1.5; display: none; }
-  body.help-open #help { display: block; }
-  #help p { margin: 0 0 8px; }
-  kbd { font: 600 11px ui-monospace, monospace; padding: 1px 5px; border: 1px solid var(--edge); border-radius: 4px; background: rgba(255,255,255,0.08); }
+  /* wind dial, chart */
+  #dial { left: calc(var(--safe-l) + var(--m)); bottom: calc(var(--safe-b) + var(--m)); width: 224px; padding: 10px 10px 8px; }
+  #dial canvas { width: 204px; height: 204px; display: block; }
+  #pos { text-align: center; font-size: 13px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; margin-top: 2px; height: 18px; }
+  #chart { right: calc(var(--safe-r) + var(--m)); bottom: calc(var(--safe-b) + var(--m)); width: 224px; padding: 10px; }
+  #chart canvas { width: 204px; height: 204px; display: block; border-radius: 10px; }
+  #chart .cap { display: flex; justify-content: space-between; margin-top: 6px; }
+  body.chart-off #chart { opacity: 0; }
 
-  @media (max-width: 640px) {
-    #hud { grid-template-columns: repeat(3, auto); gap: 0 10px; padding: 6px 10px; }
-    #hud .wide { display: none; }
-    .brand { display: none; }
-    #panel { width: calc(100% - 24px); max-height: calc(100% - 200px); }
-    #helm .btn { min-width: 56px; }
-    .gauge { width: 90px; }
+  /* data bar */
+  #data { left: 50%; bottom: calc(var(--safe-b) + var(--m) + 14px); transform: translateX(-50%); display: flex; padding: 0; overflow: hidden; }
+  #data > div { padding: 9px 16px 8px; min-width: 86px; border-left: 1px solid var(--line); }
+  #data > div:first-child { border-left: 0; }
+  #data .v { font-size: 26px; font-weight: 600; line-height: 1.05; letter-spacing: 0.01em; }
+  #data .v small { font-size: 12px; font-weight: 500; color: var(--dim); margin-left: 2px; letter-spacing: 0.04em; }
+  #data .warn .v { color: var(--amber); }
+  #rud { position: relative; height: 4px; margin-top: 6px; background: var(--line); border-radius: 2px; }
+  #rud::before { content: ''; position: absolute; left: 50%; top: -2px; width: 1px; height: 8px; background: var(--dim); }
+  #rudM { position: absolute; top: -3px; width: 4px; height: 10px; margin-left: -2px; border-radius: 2px; background: var(--ink); left: 50%; }
+  #sheetM { height: 4px; margin-top: 6px; border-radius: 2px; background: linear-gradient(90deg, var(--ink) var(--p, 50%), var(--line) var(--p, 50%)); }
+
+  /* autopilot keypad */
+  #ap { left: 50%; bottom: calc(var(--safe-b) + var(--m) + 100px); transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; pointer-events: auto; }
+  .k { pointer-events: auto; appearance: none; min-width: 48px; height: 40px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); font-size: 14px; font-weight: 600; letter-spacing: 0.06em; cursor: pointer; }
+  .k:hover { border-color: var(--line-hi); }
+  .k:active { background: rgba(255, 255, 255, 0.12); }
+  .k.on { border-color: var(--ap); color: var(--ap); background: rgba(255, 178, 36, 0.1); }
+  .k.sep { margin-left: 6px; }
+  #ap .k.step { min-width: 44px; }
+  body:not(.ap-on) #ap .step { opacity: 0.35; }
+
+  /* prompt, toast */
+  #prompt { left: 50%; bottom: calc(var(--safe-b) + var(--m) + 164px); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 8px; border-radius: 14px; font-size: 15px; font-weight: 600; opacity: 0; transition: opacity 0.2s, transform 0.2s; white-space: nowrap; }
+  #prompt.show { opacity: 1; }
+  kbd { display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 7px; border-radius: 7px; border: 1px solid var(--line-hi); background: rgba(255, 255, 255, 0.08); font: 700 13px Plex, sans-serif; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.35); }
+  #toast { left: 50%; top: calc(var(--safe-t) + 74px); transform: translate(-50%, -6px); padding: 8px 16px; font-size: 14px; font-weight: 600; letter-spacing: 0.04em; opacity: 0; transition: opacity 0.25s, transform 0.25s; white-space: nowrap; border-radius: 12px; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #hints { left: 50%; bottom: calc(var(--safe-b) + 7px); transform: translateX(-50%); font-size: 12px; color: var(--dim); letter-spacing: 0.04em; white-space: nowrap; transition: opacity 0.6s; display: flex; gap: 14px; align-items: center; }
+  #hints kbd { min-width: 20px; height: 20px; font-size: 11px; padding: 0 5px; margin-right: 3px; }
+  #hints.fade { opacity: 0; }
+  #edge { inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.4s; box-shadow: inset 0 0 120px rgba(255, 140, 0, 0.55); }
+  #edge.on { opacity: 1; animation: pulse 1.1s ease-in-out infinite; }
+
+  /* --- touch controls ---------------------------------------------------- */
+  body:not(.touch) .touch-only { display: none !important; }
+  body.touch .desk-only { display: none !important; }
+  #wheel { left: calc(var(--safe-l) + 14px); bottom: calc(var(--safe-b) + 14px); width: 168px; height: 168px; pointer-events: auto; touch-action: none; }
+  #wheel canvas { width: 100%; height: 100%; display: block; }
+  #lever { right: calc(var(--safe-r) + 14px); bottom: calc(var(--safe-b) + 14px); width: 78px; height: 196px; pointer-events: auto; touch-action: none; padding: 12px 0 10px; }
+  #lever .track { position: absolute; left: 50%; top: 34px; bottom: 26px; width: 10px; margin-left: -5px; border-radius: 5px; background: var(--line); overflow: hidden; }
+  #lever .fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--ink); opacity: 0.85; }
+  #lever .knob { position: absolute; left: 50%; width: 56px; height: 30px; margin: -15px 0 0 -28px; border-radius: 10px; background: #e9eeeb; box-shadow: 0 4px 12px rgba(0,0,0,0.4); }
+  #lever .knob::after { content: ''; position: absolute; left: 14px; right: 14px; top: 13px; height: 4px; border-radius: 2px; background: rgba(0,0,0,0.25); }
+  #lever .cap { position: absolute; top: 9px; left: 0; right: 0; text-align: center; }
+  #lever .lv { position: absolute; bottom: 5px; left: 0; right: 0; text-align: center; font-size: 13px; font-weight: 600; }
+  .big { pointer-events: auto; appearance: none; position: absolute; width: 72px; height: 72px; border-radius: 50%; border: 1px solid var(--line-hi); background: var(--glass); font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; touch-action: none; display: grid; place-items: center; }
+  .big:active, .big.on { background: rgba(255, 255, 255, 0.16); }
+  .big:disabled { opacity: 0.3; }
+  body.foot #actT:disabled { opacity: 0; }
+  #actT { right: calc(var(--safe-r) + 104px); bottom: calc(var(--safe-b) + 24px); }
+  body.foot #actT { right: calc(var(--safe-r) + 22px); bottom: calc(var(--safe-b) + 116px); }
+  #jumpT { right: calc(var(--safe-r) + 22px); bottom: calc(var(--safe-b) + 28px); width: 80px; height: 80px; }
+  #stickZone { left: 0; bottom: 0; width: 50%; height: 60%; pointer-events: auto; touch-action: none; }
+  #stick { position: absolute; width: 124px; height: 124px; margin: -62px 0 0 -62px; border-radius: 50%; border: 1px solid var(--line-hi); background: rgba(5, 11, 15, 0.35); opacity: 0; transition: opacity 0.15s; }
+  #stick.on { opacity: 1; }
+  #stick i { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: rgba(238, 242, 239, 0.85); }
+  #stickHint { left: calc(var(--safe-l) + 40px); bottom: calc(var(--safe-b) + 40px); font-size: 12px; color: var(--dim); letter-spacing: 0.08em; text-transform: uppercase; }
+
+  /* --- title ------------------------------------------------------------- */
+  #title { position: fixed; inset: 0; display: grid; align-content: end; padding: 0 calc(var(--safe-r) + 7vw) calc(var(--safe-b) + 9vh) calc(var(--safe-l) + 7vw); background: linear-gradient(180deg, rgba(3, 8, 11, 0) 35%, rgba(3, 8, 11, 0.55) 70%, rgba(3, 8, 11, 0.85)); transition: opacity 0.8s; z-index: 5; }
+  body:not(.title) #title { opacity: 0; pointer-events: none; }
+  #title h1 { margin: 0; font: 600 clamp(64px, 13vw, 168px)/0.9 Fraunces, Georgia, serif; letter-spacing: -0.02em; color: #f3f1ea; text-shadow: 0 4px 40px rgba(0, 0, 0, 0.35); }
+  #title .tag { margin: 10px 0 30px 4px; font: 500 italic clamp(18px, 2.4vw, 26px)/1.3 Fraunces, Georgia, serif; color: #cfd8d6; }
+  #title .row { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  #go { pointer-events: auto; appearance: none; height: 58px; padding: 0 34px; border: 0; border-radius: 29px; background: #f3f1ea; color: #0a1418; font: 700 16px Plex, sans-serif; letter-spacing: 0.16em; text-transform: uppercase; cursor: pointer; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35); transition: transform 0.15s, opacity 0.3s; }
+  #go:hover { transform: translateY(-1px); }
+  #go:disabled { opacity: 0.35; cursor: default; transform: none; }
+  #load { display: grid; gap: 6px; min-width: 220px; }
+  #load .bar { height: 2px; background: rgba(255, 255, 255, 0.18); border-radius: 1px; overflow: hidden; }
+  #load .bar i { display: block; height: 100%; width: 0; background: #f3f1ea; transition: width 0.3s; }
+  #load .cap { color: #b7c3c2; }
+  #title .ctl { margin-top: 34px; display: flex; gap: 22px; flex-wrap: wrap; color: #b7c3c2; font-size: 14px; }
+  #title .ctl kbd { margin-right: 4px; }
+
+  /* --- logbook ----------------------------------------------------------- */
+  #log { position: fixed; top: 0; right: 0; bottom: 0; width: min(420px, 100%); background: var(--sheet); border-left: 1px solid var(--line); color: #eef2ef; display: flex; flex-direction: column; transform: translateX(105%); transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); z-index: 8; padding-top: var(--safe-t); padding-right: var(--safe-r); }
+  body.log-open #log { transform: none; }
+  #log header { display: flex; align-items: center; justify-content: space-between; padding: 18px 18px 8px 22px; }
+  #log h2 { margin: 0; font: 600 30px Fraunces, Georgia, serif; letter-spacing: -0.01em; }
+  #log h2 small { display: block; font: 500 italic 14px Fraunces, Georgia, serif; color: #9fb0b2; letter-spacing: 0; margin-top: 2px; }
+  #tabs { display: flex; gap: 4px; padding: 6px 14px 0; border-bottom: 1px solid rgba(236, 242, 240, 0.12); overflow-x: auto; scrollbar-width: none; }
+  #tabs button { appearance: none; border: 0; background: none; padding: 12px 10px 11px; font-size: 13px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: #8a9a9c; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
+  #tabs button.on { color: #f3f1ea; border-color: #ffb224; }
+  #pages { flex: 1; overflow-y: auto; padding: 8px 22px calc(var(--safe-b) + 28px); scrollbar-width: thin; scrollbar-color: #ffb22466 transparent; }
+  .page { display: none; }
+  .page.on { display: block; }
+  .page h3 { margin: 20px 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: #8a9a9c; }
+  .cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .card { appearance: none; text-align: left; padding: 12px 12px 11px; border-radius: 12px; border: 1px solid rgba(236, 242, 240, 0.1); background: var(--sheet-card); cursor: pointer; min-height: 60px; }
+  .card b { display: block; font-size: 15px; font-weight: 600; }
+  .card span { display: block; margin-top: 2px; font-size: 12px; color: #8a9a9c; }
+  .card:hover { border-color: rgba(236, 242, 240, 0.25); }
+  .card.on { border-color: #ffb224; box-shadow: inset 0 0 0 1px #ffb224; }
+  .sl { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 8px; margin: 14px 0; font-size: 15px; }
+  .sl output { color: #ffb224; font-weight: 600; font-variant-numeric: tabular-nums; font-size: 14px; }
+  .sl input { grid-column: 1 / -1; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 28px; background: transparent; margin: 0; --p: 50%; }
+  input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #f3f1ea var(--p), rgba(236, 242, 240, 0.16) var(--p)); }
+  input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(236, 242, 240, 0.16); }
+  input[type=range]::-moz-range-progress { height: 4px; border-radius: 2px; background: #f3f1ea; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -9px; border-radius: 50%; background: #f3f1ea; border: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); }
+  input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #f3f1ea; border: 0; }
+  .seg { display: flex; gap: 6px; margin: 8px 0; }
+  .seg .card { flex: 1; min-height: 46px; text-align: center; padding: 12px 6px; }
+  .help p { margin: 0 0 10px; font-size: 15px; line-height: 1.5; color: #d6dddc; }
+  .help table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 6px 0 14px; }
+  .help td { padding: 7px 0; border-bottom: 1px solid rgba(236, 242, 240, 0.08); vertical-align: top; color: #d6dddc; }
+  .help td:first-child { color: #8a9a9c; width: 42%; padding-right: 10px; }
+  .help .credits { font-size: 13px; color: #8a9a9c; }
+  #scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); opacity: 0; pointer-events: none; transition: opacity 0.25s; z-index: 7; }
+  body.log-open #scrim { opacity: 1; pointer-events: auto; }
+
+  /* --- layouts ----------------------------------------------------------- */
+  /* touch, landscape */
+  body.touch #dial { left: calc(var(--safe-l) + 12px); top: calc(var(--safe-t) + 60px); bottom: auto; width: 136px; padding: 6px 6px 4px; border-radius: 14px; }
+  body.touch #dial canvas { width: 124px; height: 124px; }
+  body.touch #pos { font-size: 10px; height: 14px; }
+  body.touch #chart { right: calc(var(--safe-r) + 12px); top: calc(var(--safe-t) + 66px); bottom: auto; width: 136px; padding: 6px; border-radius: 14px; }
+  body.touch #chart canvas { width: 124px; height: 124px; }
+  body.touch #chart .cap { font-size: 9px; margin-top: 3px; }
+  body.touch #status { left: calc(var(--safe-l) + 12px); top: calc(var(--safe-t) + 12px); }
+  body.touch .chip { height: 30px; font-size: 11px; }
+  body.touch #tools { right: calc(var(--safe-r) + 12px); top: calc(var(--safe-t) + 10px); }
+  body.touch #tape { top: calc(var(--safe-t) + 10px); width: min(380px, 44vw); height: 40px; }
+  body.touch #data { top: calc(var(--safe-t) + 58px); bottom: auto; border-radius: 12px; }
+  body.touch #data > div { padding: 5px 10px 4px; min-width: 62px; }
+  body.touch #data .v { font-size: 19px; }
+  body.touch #data .cap { font-size: 8.5px; }
+  body.touch #data .opt { display: none; }
+  body.touch #ap { bottom: calc(var(--safe-b) + 14px); padding: 5px; gap: 5px; }
+  body.touch .k { height: 48px; min-width: 50px; font-size: 13px; }
+  body.touch #ap .k.step { min-width: 46px; }
+  body.touch #prompt { bottom: calc(var(--safe-b) + 92px); }
+  body.touch #toast { top: calc(var(--safe-t) + 122px); }
+  body.touch #status { gap: 6px; }
+  @media (orientation: landscape) and (max-height: 500px) {
+    body.touch #lever { height: 156px; }
+    body.touch #dial, body.touch #chart { width: 124px; }
+    body.touch #dial canvas, body.touch #chart canvas { width: 112px; height: 112px; }
+    body.touch #wheel { width: 150px; height: 150px; }
+  }
+
+  /* touch, portrait: instruments in the top half, controls in the bottom */
+  @media (orientation: portrait) {
+    body.touch #tape { top: calc(var(--safe-t) + 58px); width: calc(100% - 24px - var(--safe-l) - var(--safe-r)); }
+    body.touch #data { top: calc(var(--safe-t) + 106px); width: calc(100% - 24px); justify-content: space-between; }
+    body.touch #data > div { flex: 1; min-width: 0; padding: 5px 8px 4px; }
+    body.touch #dial { top: calc(var(--safe-t) + 166px); width: 120px; }
+    body.touch #chart { top: calc(var(--safe-t) + 166px); width: 120px; }
+    body.touch #dial canvas, body.touch #chart canvas { width: 108px; height: 108px; }
+    body.touch #ap { bottom: calc(var(--safe-b) + 222px); }
+    body.touch #prompt { bottom: calc(var(--safe-b) + 290px); }
+    body.touch #toast { top: calc(var(--safe-t) + 320px); }
+    body.touch #status { max-width: 60%; }
+    body.touch #actT { right: calc(var(--safe-r) + 104px); bottom: calc(var(--safe-b) + 24px); }
+    #log { top: auto; width: 100%; height: 82dvh; border-left: 0; border-top: 1px solid var(--line); border-radius: 20px 20px 0 0; transform: translateY(105%); padding-right: 0; padding-top: 0; }
+    #log::before { content: ''; display: block; width: 44px; height: 5px; border-radius: 3px; background: rgba(236, 242, 240, 0.25); margin: 8px auto 0; }
+  }
+  @media (max-width: 1100px) and (pointer: fine) {
+    #dial, #chart { width: 184px; } #dial canvas, #chart canvas { width: 164px; height: 164px; }
+    #data > div { min-width: 70px; padding: 8px 11px; } #data .v { font-size: 22px; }
   }
 </style>
 <script type="importmap">
   { "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/" } }
 </script>
 </head>
-<body>
+<body class="title">
 <canvas id="view"></canvas>
 
-<div id="top">
-  <button class="btn" id="panelToggle" aria-label="Sea and sky settings">☰</button>
-  <div class="brand glass">Swell</div>
-  <div id="hud" class="glass">
-    <div class="k">Speed kn</div><div class="k">Heading</div><div class="k">Heel</div><div class="k wide">App. wind</div><div class="k wide">Sea Hs</div>
-    <div class="v" id="hSpeed">0.0</div><div class="v" id="hHdg">000°</div><div class="v" id="hHeel">0°</div><div class="v wide" id="hAwa">-</div><div class="v wide" id="hHs">-</div>
+<div id="hud">
+  <div id="edge"></div>
+  <div id="tape" class="inst"><canvas></canvas></div>
+  <div id="status">
+    <div class="chip" id="mode"><i></i><span>At the helm</span></div>
+    <div id="alarms" style="display:grid;gap:6px;justify-items:start"></div>
   </div>
-  <button class="btn" id="helpToggle" aria-label="Help">?</button>
+  <div id="tools">
+    <button class="ib" id="chartBtn" aria-label="Chart (M)" title="Chart (M)"><svg viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg></button>
+    <button class="ib" id="hudBtn" aria-label="Hide HUD (H)" title="Hide HUD (H)"><svg viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="3.2"/></svg></button>
+    <button class="ib" id="logBtn" aria-label="Logbook (Esc)" title="Logbook (Esc)"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  </div>
+  <div id="dial" class="inst dimfoot"><canvas></canvas><div id="pos"></div></div>
+  <div id="chart" class="inst dimfoot"><canvas></canvas><div class="cap"><span id="chRange">0.25 nm</span><span>Course up</span></div></div>
+  <div id="data" class="inst dimfoot">
+    <div><div class="cap">BSP</div><div class="v num" id="dBsp">0.0<small>kn</small></div></div>
+    <div id="dDepthC"><div class="cap">Depth</div><div class="v num" id="dDepth">-</div></div>
+    <div class="opt"><div class="cap">Hdg</div><div class="v num" id="dHdg">000°</div></div>
+    <div><div class="cap">TWS</div><div class="v num" id="dTws">0<small>kn</small></div></div>
+    <div><div class="cap">Heel</div><div class="v num" id="dHeel">0°</div></div>
+    <div class="opt"><div class="cap">Sea</div><div class="v num" id="dSea">0.0<small>m</small></div></div>
+    <div class="opt desk-only"><div class="cap">Rudder</div><div id="rud"><i id="rudM"></i></div><div class="cap" style="margin-top:8px">Sheet</div><div id="sheetM"></div></div>
+  </div>
+  <div id="ap" class="inst helm-only">
+    <button class="k" data-ap="stby">STBY</button>
+    <button class="k" data-ap="auto">AUTO</button>
+    <button class="k" data-ap="wind">WIND</button>
+    <button class="k step sep" data-ap="-10">−10</button>
+    <button class="k step" data-ap="-1">−1</button>
+    <button class="k step" data-ap="1">+1</button>
+    <button class="k step" data-ap="10">+10</button>
+  </div>
+  <div id="prompt" class="inst"><kbd class="desk-only">E</kbd><span></span></div>
+  <div id="toast" class="inst"></div>
+  <div id="hints" class="desk-only"></div>
+
+  <div id="wheel" class="touch-only helm-only"><canvas></canvas></div>
+  <div id="lever" class="inst touch-only helm-only"><div class="cap">Main</div><div class="track"><div class="fill"></div></div><div class="knob"></div><div class="lv num">50%</div></div>
+  <div id="stickZone" class="touch-only foot-only"><div id="stick"><i></i></div></div>
+  <div id="stickHint" class="touch-only foot-only">Drag to walk</div>
+  <button class="big touch-only" id="actT">Helm</button>
+  <button class="big touch-only foot-only" id="jumpT">Jump</button>
 </div>
 
-<div id="panel" class="glass">
-  <h2>Ship</h2>
-  <div class="presets two">
-    <button class="btn" data-boat="galleon">Pirate ship</button>
-    <button class="btn" data-boat="sloop">Sloop</button>
+<div id="title">
+  <h1>Swell</h1>
+  <div class="tag">Take the helm of a living sea.</div>
+  <div class="row">
+    <button id="go" disabled>Set sail</button>
+    <div id="load"><div class="bar"><i></i></div><div class="cap" id="loadT">Raising the sea</div></div>
   </div>
-  <h2>Sea state</h2>
-  <div class="presets">
-    <button class="btn" data-preset="calm">Calm</button>
-    <button class="btn" data-preset="breezy">Breezy</button>
-    <button class="btn" data-preset="fresh">Fresh</button>
-    <button class="btn" data-preset="gale">Gale</button>
-    <button class="btn" data-preset="storm">Storm</button>
-    <button class="btn" data-preset="shallows">Shallows</button>
-    <button class="btn" data-preset="island">Island</button>
-  </div>
-  <h2>Wind</h2>
-  <label class="row">Speed <output id="windV"></output><input id="wind" type="range" min="0" max="45" step="1"></label>
-  <label class="row">From <output id="windFromV"></output><input id="windFrom" type="range" min="0" max="359" step="1"></label>
-  <h2>Swell</h2>
-  <label class="row">Height <output id="swellV"></output><input id="swell" type="range" min="0" max="4" step="0.1"></label>
-  <label class="row">From <output id="swellFromV"></output><input id="swellFrom" type="range" min="0" max="359" step="1"></label>
-  <label class="row">Period <output id="swellPeriodV"></output><input id="swellPeriod" type="range" min="5" max="18" step="1"></label>
-  <h2>Rolling waves</h2>
-  <label class="row">Height <output id="rollHeightV"></output><input id="rollHeight" type="range" min="0" max="12" step="0.1"></label>
-  <label class="row">Length <output id="rollLengthV"></output><input id="rollLength" type="range" min="40" max="260" step="5"></label>
-  <label class="row">From <output id="rollFromV"></output><input id="rollFrom" type="range" min="0" max="359" step="1"></label>
-  <label class="row">Sharpness <output id="rollSharpV"></output><input id="rollSharp" type="range" min="0" max="0.95" step="0.05"></label>
-  <h2>Surface</h2>
-  <label class="row">Choppiness <output id="chopV"></output><input id="chop" type="range" min="0" max="1.6" step="0.05"></label>
-  <label class="row">Whitecaps <output id="foamV"></output><input id="foam" type="range" min="0" max="1" step="0.05"></label>
-  <h2>Water</h2>
-  <label class="row">Clarity <output id="clarityV"></output><input id="clarity" type="range" min="0" max="1" step="0.05"></label>
-  <label class="row">Sea floor <output id="floorV"></output><input id="floor" type="range" min="0" max="40" step="1"></label>
-  <div class="presets two">
-    <button class="btn" id="islandBtn">Island</button>
-    <button class="btn" id="islandHere">Move island here</button>
-    <button class="btn" id="lakerBtn">Laker</button>
-    <button class="btn" id="lakerHere">Laker past me</button>
-  </div>
-  <h2>Sky</h2>
-  <label class="row">Sun height <output id="sunElevV"></output><input id="sunElev" type="range" min="-8" max="70" step="1"></label>
-  <label class="row">Sun bearing <output id="sunAzV"></output><input id="sunAz" type="range" min="0" max="359" step="1"></label>
-  <label class="row">Cloud <output id="cloudsV"></output><input id="clouds" type="range" min="0" max="1" step="0.05"></label>
+  <div class="ctl desk-only"><span><kbd>A</kbd><kbd>D</kbd> steer</span><span><kbd>W</kbd><kbd>S</kbd> mainsheet</span><span><kbd>P</kbd> autopilot</span><span><kbd>E</kbd> leave the helm</span><span><kbd>Esc</kbd> logbook</span></div>
+  <div class="ctl touch-only">Wheel bottom left, mainsheet bottom right. Turn the phone sideways for the widest view.</div>
 </div>
 
-<div id="help" class="glass">
-  <p><b>Helm:</b> you start at the wheel. Hold <kbd>A</kbd> / <kbd>D</kbd> or the arrow buttons to steer; it centres when you let go.</p>
-  <p><b>On foot:</b> <kbd>E</kbd> or the Helm button lets go of the wheel. Walk with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> (on touch: + forward, − back, arrows sideways), <kbd>Shift</kbd> to run, <kbd>Space</kbd> or ⤒ to jump. Jump the rail to go swimming, swim or wade ashore, and press <kbd>E</kbd> beside the ship to climb back aboard. Walk to the wheel and press <kbd>E</kbd> to take it again. Let go of the wheel and the rudder centres.</p>
-  <p><b>Sails (at the helm):</b> <kbd>W</kbd> trims in for more power, <kbd>S</kbd> eases and spills wind. Sails trim themselves to the wind; you can't sail closer than about 30° to it.</p>
-  <p><b>Camera:</b> drag to orbit, scroll or pinch to zoom.</p>
-  <p><b>Island:</b> switch it on under Water. Waves grow and steepen as the floor shelves, then break into surf on the beach. Keep your keel off the sand: the ship runs aground.</p>
-  <p>Ship, palms and rocks: Pirate Kit by Kenney (kenney.nl), CC0. Caustics traced the way Evan Wallace's WebGL Water does it. Character: RobotExpressive by Quaternius, CC0.</p>
-  <p>The sea is a JONSWAP wind-wave spectrum plus a swell, summed with FFTs. Big rolling waves are added on top. Whitecaps form wherever the combined surface folds, and the hull pushes up its own bow wave and wake.</p>
-</div>
-
-<div id="prompt" class="glass"></div>
-<div id="helm" class="glass">
-  <button class="btn" data-hold="left" aria-label="Steer to port">◀</button>
-  <div class="gauge">
-    <div class="k">Sail</div><div class="bar"><div id="hSail"></div></div>
-    <div class="k">Helm</div><div class="bar helmbar"><div id="hHelm"></div></div>
+<div id="scrim"></div>
+<aside id="log" aria-label="Logbook">
+  <header><h2>Logbook<small>Sea, sky and ship</small></h2><button class="ib" id="logClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+  <nav id="tabs">
+    <button data-tab="sea" class="on">Sea</button><button data-tab="sky">Wind &amp; sky</button><button data-tab="world">World</button><button data-tab="settings">Settings</button><button data-tab="help">Help</button>
+  </nav>
+  <div id="pages">
+    <section class="page on" data-page="sea">
+      <h3>Conditions</h3>
+      <div class="cards">
+        <button class="card" data-preset="calm"><b>Calm</b><span>5 kn · glassy swell</span></button>
+        <button class="card" data-preset="breezy"><b>Breezy</b><span>14 kn · good sailing</span></button>
+        <button class="card" data-preset="fresh"><b>Fresh</b><span>22 kn · whitecaps</span></button>
+        <button class="card" data-preset="gale"><b>Gale</b><span>34 kn · big seas</span></button>
+        <button class="card" data-preset="storm"><b>Storm</b><span>42 kn · towering swell</span></button>
+        <button class="card" data-preset="shallows"><b>Shallows</b><span>7 m · gin clear</span></button>
+        <button class="card" data-preset="island"><b>Island</b><span>Surf on the reef</span></button>
+      </div>
+      <h3>Swell</h3>
+      <label class="sl">Height <output id="swellV"></output><input id="swell" type="range" min="0" max="4" step="0.1"></label>
+      <label class="sl">From <output id="swellFromV"></output><input id="swellFrom" type="range" min="0" max="359" step="1"></label>
+      <label class="sl">Period <output id="swellPeriodV"></output><input id="swellPeriod" type="range" min="5" max="18" step="1"></label>
+      <h3>Rolling waves</h3>
+      <label class="sl">Height <output id="rollHeightV"></output><input id="rollHeight" type="range" min="0" max="12" step="0.1"></label>
+      <label class="sl">Length <output id="rollLengthV"></output><input id="rollLength" type="range" min="40" max="260" step="5"></label>
+      <label class="sl">From <output id="rollFromV"></output><input id="rollFrom" type="range" min="0" max="359" step="1"></label>
+      <label class="sl">Sharpness <output id="rollSharpV"></output><input id="rollSharp" type="range" min="0" max="0.95" step="0.05"></label>
+      <h3>Surface</h3>
+      <label class="sl">Choppiness <output id="chopV"></output><input id="chop" type="range" min="0" max="1.6" step="0.05"></label>
+      <label class="sl">Whitecaps <output id="foamV"></output><input id="foam" type="range" min="0" max="1" step="0.05"></label>
+      <h3>Water</h3>
+      <label class="sl">Clarity <output id="clarityV"></output><input id="clarity" type="range" min="0" max="1" step="0.05"></label>
+      <label class="sl">Sea floor <output id="floorV"></output><input id="floor" type="range" min="0" max="40" step="1"></label>
+    </section>
+    <section class="page" data-page="sky">
+      <h3>Wind</h3>
+      <label class="sl">Speed <output id="windV"></output><input id="wind" type="range" min="0" max="45" step="1"></label>
+      <label class="sl">From <output id="windFromV"></output><input id="windFrom" type="range" min="0" max="359" step="1"></label>
+      <h3>Sky</h3>
+      <label class="sl">Sun height <output id="sunElevV"></output><input id="sunElev" type="range" min="-8" max="70" step="1"></label>
+      <label class="sl">Sun bearing <output id="sunAzV"></output><input id="sunAz" type="range" min="0" max="359" step="1"></label>
+      <label class="sl">Cloud <output id="cloudsV"></output><input id="clouds" type="range" min="0" max="1" step="0.05"></label>
+    </section>
+    <section class="page" data-page="world">
+      <h3>Ship</h3>
+      <div class="cards">
+        <button class="card" data-boat="galleon"><b>Pirate ship</b><span>Square rig · 20 m</span></button>
+        <button class="card" data-boat="sloop"><b>Sloop</b><span>Fore and aft · 9 m</span></button>
+      </div>
+      <h3>Island</h3>
+      <div class="cards">
+        <button class="card" id="islandBtn"><b>Island</b><span>Reef, beach and palms</span></button>
+        <button class="card" id="islandHere"><b>Move it here</b><span>Ahead of the ship</span></button>
+      </div>
+      <h3>Traffic</h3>
+      <div class="cards">
+        <button class="card" id="lakerBtn"><b>Laker</b><span>Great Lakes freighter on AIS</span></button>
+        <button class="card" id="lakerHere"><b>Send her past</b><span>Across your bow</span></button>
+      </div>
+    </section>
+    <section class="page" data-page="settings">
+      <h3>Graphics</h3>
+      <div class="seg" id="qSeg"><button class="card" data-q="auto">Auto</button><button class="card" data-q="high">High</button><button class="card" data-q="phone">Phone</button></div>
+      <p class="cap" style="text-transform:none;letter-spacing:0.02em;font-size:13px;font-weight:500;line-height:1.4">Phone quality lowers the render scale and the ocean detail so the sea keeps up on a mobile. Changing it reloads the page.</p>
+      <h3>Feel</h3>
+      <div class="cards">
+        <button class="card" id="hapBtn"><b>Haptics</b><span>Buzz on alarms and the helm</span></button>
+        <button class="card" id="hintBtn"><b>Key hints</b><span>Show controls at the helm</span></button>
+      </div>
+    </section>
+    <section class="page help" data-page="help">
+      <h3>At the helm</h3>
+      <table>
+        <tr><td>Steer</td><td><kbd>A</kbd> <kbd>D</kbd> · on touch, turn the wheel. It holds its angle; double-tap to centre.</td></tr>
+        <tr><td>Mainsheet</td><td><kbd>W</kbd> trim in, <kbd>S</kbd> ease · on touch, the lever</td></tr>
+        <tr><td>Autopilot</td><td><kbd>P</kbd> Auto/Standby, <kbd>O</kbd> Wind, <kbd>[</kbd> <kbd>]</kbd> one degree, with <kbd>Shift</kbd> ten. Grab the wheel to disengage.</td></tr>
+        <tr><td>Leave the helm</td><td><kbd>E</kbd></td></tr>
+      </table>
+      <h3>On foot</h3>
+      <table>
+        <tr><td>Walk, run, jump</td><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, <kbd>Shift</kbd>, <kbd>Space</kbd> · on touch, drag on the left (to the edge to run) and Jump</td></tr>
+        <tr><td>Take the helm, climb aboard</td><td><kbd>E</kbd> or the action button</td></tr>
+      </table>
+      <h3>Instruments</h3>
+      <p><b>Wind dial:</b> the needle is the apparent wind. Red is the port close-hauled sector, green starboard; inside 30° you are in irons. The blue mark is the true wind.</p>
+      <p><b>Chart:</b> course up, your track behind you, the island with its shoal water, and AIS targets with their closest point of approach.</p>
+      <p><b>Alarms:</b> SHALLOW under 2 m beneath the keel, AGROUND, IN IRONS, and AIS when a ship will pass within 0.15 nm.</p>
+      <p><b>Camera:</b> drag to orbit, scroll or pinch to zoom. <kbd>M</kbd> chart, <kbd>H</kbd> hide the HUD for screenshots.</p>
+      <h3>Credits</h3>
+      <p class="credits">Ship, palms and rocks: Pirate Kit by Kenney (kenney.nl), CC0. Character: RobotExpressive by Quaternius, CC0. Caustics traced the way Evan Wallace's WebGL Water does it. Type: Fraunces and IBM Plex Sans Condensed, SIL Open Font License. The sea is a JONSWAP spectrum and a swell summed with FFTs, with rolling Gerstner waves on top.</p>
+    </section>
   </div>
-  <button class="btn" data-hold="right" aria-label="Steer to starboard">▶</button>
-  <button class="btn" data-hold="ease" aria-label="Ease sails">−</button>
-  <button class="btn" data-hold="trim" aria-label="Trim sails">+</button>
-  <button class="btn" data-hold="jump" aria-label="Jump">⤒</button>
-  <button class="btn act" id="actBtn" aria-label="Take or leave the helm">Helm</button>
-</div>
+</aside>
 
 <script type="module" src="./js/main.js"></script>
 </body>

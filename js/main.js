@@ -11,7 +11,9 @@ import { Bathymetry, OPEN_OCEAN } from './bathy.js';
 import { BoatPhysics } from './boatphys.js';
 import { BoatView } from './boat.js';
 import { Player } from './player.js';
-import { Laker } from './laker.js';
+import { Laker, LAKER } from './laker.js';
+import { UI } from './ui.js';
+import { Autopilot, wrap180, wrap360 } from './autopilot.js';
 import { SPECS } from './boatphys.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -55,10 +57,19 @@ function oceanParams() {
   };
 }
 
+// --- quality and the interface --------------------------------------------
+// Phones get a lighter sea: lower render scale, a 64-cell largest cascade,
+// a lighter water grid and caustics map. Auto picks by the pointer type.
+const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1 && !matchMedia('(pointer: fine)').matches;
+const quality = S.quality === 'high' || S.quality === 'phone' ? S.quality : touch ? 'phone' : 'high';
+const lite = quality === 'phone';
+const ui = new UI({ S, save, touch });
+ui.progress(0.05, 'Raising the sea');
+
 // --- renderer and scene ---------------------------------------------------
 const canvas = document.getElementById('view');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !lite, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, lite ? 1.5 : 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.9;
 const scene = new THREE.Scene();
@@ -73,7 +84,7 @@ controls.maxDistance = 220;
 controls.maxPolarAngle = Math.PI * 0.495;
 controls.target.set(0, 1, 0);
 
-const ocean = new Ocean(oceanParams());
+const ocean = new Ocean(oceanParams(), { big: lite ? 64 : 128 });
 const oceanTex = new OceanTextures(renderer, ocean);
 const skyU = makeSkyUniforms();
 const sky = makeSkyDome(skyU);
@@ -83,12 +94,12 @@ const sim = new Interaction(renderer, oceanU);
 const waterMat = makeWaterMaterial(skyU, oceanU, sim);
 const foamThr = () => 0.6 + 0.16 * S.foam;
 const foamLife = () => 1.2 + 2.4 * S.foam;
-const water = new THREE.Mesh(makeWaterGeometry(), waterMat);
+const water = new THREE.Mesh(makeWaterGeometry(lite ? 200 : 320), waterMat);
 water.frustumCulled = false;
 scene.add(water);
 const bathy = new Bathymetry();
 ocean.bathy = bathy;
-const caustics = new Caustics(renderer, oceanU, skyU.uSunDir.value);
+const caustics = new Caustics(renderer, oceanU, skyU.uSunDir.value, lite);
 const seabed = makeSeabed(skyU, oceanU, caustics);
 scene.add(seabed);
 
@@ -139,6 +150,7 @@ async function loadShip() {
     return null;
   }
 }
+ui.progress(0.2, 'Rigging the ship');
 const model = S.boat === 'galleon' ? await loadShip() : null;
 const spec = model ? SPECS.galleon : SPECS.sloop;
 const phys = new BoatPhysics(ocean, spec);
@@ -254,6 +266,7 @@ function applyEnvironment() {
   sunLight.position.copy(skyU.uSunDir.value).multiplyScalar(100);
   hemi.intensity = 0.15 + 0.8 * day;
   waterMat.uniforms.uFog.value = 0.00025 + 0.00025 * S.clouds;
+  islandChart();
 }
 
 // --- UI -------------------------------------------------------------------
@@ -282,6 +295,7 @@ function compass(d) {
 let envTimer = 0;
 function syncUI() {
   for (const [k, fmt] of sliders) { $(k).value = S[k]; $(k + 'V').textContent = fmt(S[k]); }
+  ui.paintRanges();
 }
 for (const [k, fmt] of sliders) {
   $(k).addEventListener('input', (e) => {
@@ -320,14 +334,14 @@ $('islandHere').addEventListener('click', () => {
   placeIsland();
   applyEnvironment(); save();
 });
-$('panelToggle').addEventListener('click', () => document.body.classList.toggle('panel-open'));
-$('helpToggle').addEventListener('click', () => document.body.classList.toggle('help-open'));
 document.querySelectorAll('[data-boat]').forEach((b) => {
   b.classList.toggle('on', b.dataset.boat === (model ? 'galleon' : 'sloop'));
   b.addEventListener('click', () => { S.boat = b.dataset.boat; save(); location.reload(); });
 });
+ui.progress(0.45, 'Planting palms');
 await loadProps();
 boat.update();
+ui.progress(0.7, 'Mustering the crew');
 player = new Player({ scene, boat, phys, ocean, bathy, model: await loadCharacter() });
 applyLaker();
 bathy.set({ base: OPEN_OCEAN });
@@ -335,32 +349,27 @@ placeIsland();
 syncUI();
 applyEnvironment();
 
-// Helm: hold to put the rudder over; it centres again when released.
+// Input: keyboard, and the touch wheel, mainsheet lever and stick from ui.js.
 const keys = new Set();
-addEventListener('keydown', (e) => { keys.add(e.key.toLowerCase()); });
+addEventListener('keydown', (e) => { if (e.target.tagName !== 'INPUT') keys.add(e.key.toLowerCase()); });
 addEventListener('keyup', (e) => { keys.delete(e.key.toLowerCase()); });
-const touch = { left: false, right: false, ease: false, trim: false, jump: false };
-document.querySelectorAll('[data-hold]').forEach((b) => {
-  const k = b.dataset.hold;
-  const on = (e) => { e.preventDefault(); touch[k] = true; b.classList.add('on'); };
-  const off = () => { touch[k] = false; b.classList.remove('on'); };
-  b.addEventListener('pointerdown', on);
-  b.addEventListener('pointerup', off);
-  b.addEventListener('pointerleave', off);
-  b.addEventListener('pointercancel', off);
-});
+addEventListener('blur', () => keys.clear());
+const live = () => ui.playing && !document.body.classList.contains('log-open');
 
-// Walking input: keys, or the helm buttons when away from the wheel.
+// Walking input: keys, or the floating stick on touch.
 function walkInput() {
+  if (!live()) return { fwd: 0, right: 0, run: false, jump: false };
   const k = (...n) => n.some((x) => keys.has(x));
+  const m = ui.input.move;
   return {
-    fwd: (k('w', 'arrowup') || touch.trim ? 1 : 0) - (k('s', 'arrowdown') || touch.ease ? 1 : 0),
-    right: (k('d', 'arrowright') || touch.right ? 1 : 0) - (k('a', 'arrowleft') || touch.left ? 1 : 0),
-    run: keys.has('shift'),
-    jump: keys.has(' ') || touch.jump,
+    fwd: THREE.MathUtils.clamp((k('w', 'arrowup') ? 1 : 0) - (k('s', 'arrowdown') ? 1 : 0) + m.y, -1, 1),
+    right: THREE.MathUtils.clamp((k('d', 'arrowright') ? 1 : 0) - (k('a', 'arrowleft') ? 1 : 0) + m.x, -1, 1),
+    run: keys.has('shift') || ui.input.run,
+    jump: keys.has(' ') || ui.input.jump,
   };
 }
 addEventListener('keydown', (e) => {
+  if (!live()) return;
   if (e.key === ' ') e.preventDefault();
   if (e.key.toLowerCase() === 'e' && !e.repeat) doAction();
 });
@@ -374,24 +383,72 @@ function doAction() {
     const want = onFoot ? 9 : helmDist * 2.4;
     const off = camera.position.clone().sub(controls.target);
     camera.position.copy(controls.target).add(off.setLength(want));
+    ui.toast(player.mode === 'helm' ? 'You have the helm' : was === 'helm' ? (autopilot.mode !== 'stby' ? 'Helm left on autopilot' : 'Left the helm') : 'Climbed aboard');
+    ui.buzz(18);
+    if (player.mode === 'helm') ui.input.wheel = phys.rudder;
   }
 }
-$('actBtn').addEventListener('click', doAction);
+ui.on('action', doAction);
+
+// Autopilot: steers even when you walk away from the wheel.
+const autopilot = new Autopilot();
+const compassHdg = () => wrap360(THREE.MathUtils.radToDeg(phys.telemetry.heading) + 90);
+const trueWindAngle = () => wrap180(S.windFrom - compassHdg());
+ui.on('ap', (cmd) => {
+  const was = autopilot.mode;
+  if (cmd === 'toggle') cmd = autopilot.mode === 'stby' ? 'auto' : 'stby';
+  if (cmd === 'stby' || cmd === 'auto' || cmd === 'wind') {
+    autopilot.engage(cmd, compassHdg(), trueWindAngle());
+    if (cmd === 'stby' && was !== 'stby') ui.toast('Autopilot off · hand steering');
+    if (cmd === 'auto') ui.toast(`Autopilot holding ${String(autopilot.heading).padStart(3, '0')}°`);
+    if (cmd === 'wind') ui.toast(`Wind vane holding ${Math.abs(autopilot.twa)}° to the wind`);
+  } else if (autopilot.mode !== 'stby') autopilot.adjust(+cmd);
+});
 
 function controlsStep(dt) {
-  if (player && player.mode !== 'helm') {
-    // nobody at the wheel: the rudder comes back amidships
-    phys.rudder += THREE.MathUtils.clamp(-phys.rudder, -dt * 1.6, dt * 1.6);
-    return;
+  const k = (...n) => live() && n.some((x) => keys.has(x));
+  const atHelm = player && player.mode === 'helm';
+  const steerKey = atHelm && (k('a', 'arrowleft') || k('d', 'arrowright'));
+  // grabbing the wheel disengages the autopilot, as on a real yacht
+  if (autopilot.mode !== 'stby' && atHelm && (steerKey || ui.input.grabbed)) {
+    autopilot.engage('stby');
+    ui.toast('Autopilot off · hand steering');
   }
-  const left = keys.has('a') || keys.has('arrowleft') || touch.left;
-  const right = keys.has('d') || keys.has('arrowright') || touch.right;
-  const target = (right ? 1 : 0) - (left ? 1 : 0);
+  ui.input.grabbed = false;
+  let target;
+  const ap = autopilot.steer(compassHdg(), S.windFrom, dt);
+  if (ap !== null) target = ap;
+  else if (!atHelm) target = 0; // nobody at the wheel: the rudder comes back amidships
+  else if (steerKey) {
+    target = (k('d', 'arrowright') ? 1 : 0) - (k('a', 'arrowleft') ? 1 : 0);
+    ui.input.wheel = phys.rudder;
+  } else target = touch ? ui.input.wheel : 0;
   phys.rudder += THREE.MathUtils.clamp(target - phys.rudder, -dt * 1.6, dt * 1.6);
-  const up = keys.has('w') || keys.has('arrowup') || touch.trim;
-  const down = keys.has('s') || keys.has('arrowdown') || touch.ease;
+  if (!atHelm) return;
+  const up = k('w', 'arrowup'), down = k('s', 'arrowdown');
+  if (up || down) ui.input.sheet = null;
   if (up) phys.sailPower = Math.min(1, phys.sailPower + dt * 0.5);
   if (down) phys.sailPower = Math.max(0, phys.sailPower - dt * 0.5);
+  if (ui.input.sheet !== null) phys.sailPower += THREE.MathUtils.clamp(ui.input.sheet - phys.sailPower, -dt * 0.8, dt * 0.8);
+}
+
+// The island on the chart: the coastline and the 5 m line, traced by rays.
+function islandChart() {
+  if (!S.island) return ui.setIsland(null, null);
+  const was = bathy.island;
+  bathy.island = true;
+  const trace = (level) => {
+    const pts = [];
+    for (let i = 0; i < 96; i++) {
+      const a = (i / 96) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+      let r = 0;
+      while (r < bathy.R + 300 && bathy.depth(bathy.cx + c * r, bathy.cz + s * r) < level) r += 1.5;
+      pts.push([bathy.cx + c * r, bathy.cz + s * r]);
+    }
+    return pts;
+  };
+  ui.setIsland(trace(0), trace(5));
+  bathy.island = was;
 }
 
 // --- loop -----------------------------------------------------------------
@@ -401,14 +458,14 @@ function resize() {
   const db = renderer.getDrawingBufferSize(new THREE.Vector2());
   waterMat.uniforms.uResolution.value.copy(db);
   // the opaque pass can be a little lower resolution: it is seen through water
-  sceneRT.setSize(Math.ceil(db.x * 0.75), Math.ceil(db.y * 0.75));
+  sceneRT.setSize(Math.ceil(db.x * (lite ? 0.6 : 0.75)), Math.ceil(db.y * (lite ? 0.6 : 0.75)));
   camera.aspect = w / h;
+  camera.fov = w < h ? 72 : 55; // portrait phones see more sea around the ship
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
 resize();
 
-const hud = { speed: $('hSpeed'), hdg: $('hHdg'), heel: $('hHeel'), awa: $('hAwa'), hs: $('hHs'), sail: $('hSail'), helm: $('hHelm') };
 let last = performance.now(), frame = 0, hsCache = 0;
 const restTmp = [0, 0];
 const prevTarget = new THREE.Vector3(0, 1, 0);
@@ -448,6 +505,65 @@ function stepWorld(dt) {
   skyU.uTime.value += dt;
 }
 
+// Everything the instruments show, as plain numbers.
+function hudState() {
+  const t = phys.telemetry, h = t.heading;
+  const hdg = compassHdg();
+  const fx = Math.cos(h), fz = Math.sin(h);
+  // apparent wind: the true wind minus the boat's own motion
+  const awx = phys.wind[0] - phys.vel[0], awz = phys.wind[2] - phys.vel[2];
+  const fromX = -awx, fromZ = -awz;
+  const awa = THREE.MathUtils.radToDeg(Math.atan2(fromX * -fz + fromZ * fx, fromX * fx + fromZ * fz));
+  const px = phys.pos[0], pz = phys.pos[2];
+  const bearing = (x, z) => wrap360(THREE.MathUtils.radToDeg(Math.atan2(x - px, -(z - pz))));
+  const raw = bathy.depth(px, pz);
+  const depth = raw > 120 ? null : Math.max(0, raw - spec.depth);
+  const targets = [];
+  if (laker.group.visible) {
+    const lp = laker.group.position, d = laker.dir, v = LAKER.speed;
+    const vx = d.x * v, vz = d.y * v;
+    const rx = lp.x - px, rz = lp.z - pz, rvx = vx - phys.vel[0], rvz = vz - phys.vel[2];
+    const rv2 = rvx * rvx + rvz * rvz;
+    const tcpa = rv2 > 1e-6 ? -(rx * rvx + rz * rvz) / rv2 : 0;
+    const cpa = Math.hypot(rx + rvx * Math.max(tcpa, 0), rz + rvz * Math.max(tcpa, 0));
+    targets.push({ name: 'Huronic Star', short: 'HURONIC STAR', x: lp.x, z: lp.z, vx, vz, cogRad: Math.atan2(d.y, d.x), sog: v, len: LAKER.L, cpa, tcpa, bearing: bearing(lp.x, lp.z), range: Math.hypot(rx, rz) });
+  }
+  let island = null;
+  if (S.island) {
+    const r = Math.max(0, Math.hypot(bathy.cx - px, bathy.cz - pz) - bathy.R);
+    island = { bearing: bearing(bathy.cx, bathy.cz), range: r };
+  }
+  return {
+    mode: player.mode, action: player.action(),
+    status: player.mode === 'deck' ? 'On deck' : player.swimming ? 'Swimming' : 'Ashore',
+    ap: { mode: autopilot.mode, target: autopilot.target(S.windFrom), twa: autopilot.twa },
+    hdg, heading: h, bsp: Math.max(t.speed, 0) / KN, depth, tws: S.wind, twd: S.windFrom, twa: trueWindAngle(),
+    awa, aws: Math.hypot(awx, awz) / KN, heel: THREE.MathUtils.radToDeg(t.heel), sea: hsCache,
+    sail: phys.sailPower, rudder: phys.rudder, aground: !!t.aground, night: S.sunElev < -1,
+    pos: { x: px, z: pz }, targets, island,
+  };
+}
+
+// Title: the camera circles the ship slowly until you set sail.
+let titleT = 0;
+function titleCamera(dt) {
+  titleT += dt;
+  const a = titleT * 0.06 + 2.2, r = helmDist * 3.2;
+  const cx = phys.pos[0], cz = phys.pos[2];
+  camera.position.set(cx + Math.cos(a) * r, Math.max(phys.pos[1], 0) + helmDist * 0.75, cz + Math.sin(a) * r);
+  controls.target.set(cx, phys.pos[1] + helmDist * 0.25, cz);
+  camera.lookAt(controls.target);
+  prevTarget.copy(controls.target);
+}
+ui.on('start', () => {
+  // settle in behind the ship, a little off the quarter
+  const h = phys.telemetry.heading, d = helmDist * (innerWidth < innerHeight ? 3.1 : 2.4);
+  camera.position.set(phys.pos[0] - Math.cos(h - 0.5) * d, phys.pos[1] + helmDist * 0.6, phys.pos[2] - Math.sin(h - 0.5) * d);
+  prevTarget.set(phys.pos[0], Math.max(phys.pos[1] + 1.4, 0.8), phys.pos[2]);
+  controls.target.copy(prevTarget);
+  controls.update();
+});
+
 function tick(now) {
   const dt = Math.min((now - last) / 1000, 1 / 20);
   last = now;
@@ -470,7 +586,8 @@ function tick(now) {
   const delta = smooth.clone().sub(prevTarget);
   prevTarget.copy(smooth);
   laker.update(dt, camera.position, camera.getWorldDirection(new THREE.Vector3()));
-  if (!window.__camHold) { // tests can park the camera
+  if (!ui.playing && !window.__camHold) titleCamera(dt);
+  else if (!window.__camHold) { // tests can park the camera
     controls.target.copy(smooth);
     camera.position.add(delta);
     controls.update();
@@ -483,24 +600,7 @@ function tick(now) {
     hsCache = significantHeight();
     waterMat.uniforms.uHs.value = Math.max(hsCache, 0.2);
   }
-  if (frame % 6 === 0) {
-    const act = player.action();
-    $('prompt').textContent = act ? `E: ${act}` : '';
-    $('prompt').classList.toggle('show', !!act && player.mode !== 'helm');
-    $('actBtn').textContent = player.mode === 'helm' ? 'Let go' : act === 'Climb aboard' ? 'Climb' : 'Helm';
-    $('actBtn').disabled = !act;
-    const t = phys.telemetry;
-    hud.speed.textContent = (Math.max(t.speed, 0) / KN).toFixed(1);
-    hud.speed.style.color = t.aground ? '#f0b44c' : '';
-    hud.speed.title = t.aground ? 'Aground' : '';
-    const hdg = ((THREE.MathUtils.radToDeg(t.heading) + 90) % 360 + 360) % 360;
-    hud.hdg.textContent = `${Math.round(hdg).toString().padStart(3, '0')}°`;
-    hud.heel.textContent = `${Math.abs(THREE.MathUtils.radToDeg(t.heel)).toFixed(0)}°`;
-    hud.awa.textContent = `${Math.round(THREE.MathUtils.radToDeg(t.awa))}° · ${(t.aws / KN).toFixed(0)} kn`;
-    hud.hs.textContent = `${hsCache.toFixed(1)} m`;
-    hud.sail.style.width = `${Math.round(phys.sailPower * 100)}%`;
-    hud.helm.style.left = `${50 + phys.rudder * 45}%`;
-  }
+  ui.update(hudState());
   frame++;
   seabed.position.set(water.position.x, 0, water.position.z);
   if (seabed.visible) {
@@ -524,7 +624,8 @@ function tick(now) {
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }
+ui.ready();
 requestAnimationFrame(tick);
 // Test hook: advance the world without drawing (for slow software renderers).
 const fastForward = (sec) => { for (let t = 0; t < sec; t += 1 / 60) { stepWorld(1 / 60); if ((t * 60 | 0) % 10 === 0) oceanTex.update(); } oceanTex.update(); prevTarget.set(phys.pos[0], phys.pos[1] + 1.4, phys.pos[2]); };
-window.__swell = { ocean, phys, camera, controls, S, sim, fastForward, bathy, caustics, placeIsland, islandProps, boat, THREE, player, laker };
+window.__swell = { ocean, phys, camera, controls, S, sim, fastForward, bathy, caustics, placeIsland, islandProps, boat, THREE, player, laker, ui, autopilot };

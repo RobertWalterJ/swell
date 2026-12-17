@@ -217,14 +217,15 @@ export class Cascade {
 }
 
 export class Ocean {
-  constructor(params) {
+  // opts.big: grid size of the largest cascade (128, or 64 on phones)
+  constructor(params, opts = {}) {
     this.params = { ...params };
     // Three cascades with non-overlapping wavenumber bands, so no energy is
     // counted twice. Each band keeps its shortest wave at 8 or more texels so
     // it is drawn smoothly, not aliased. Patch sizes are non-commensurate to
     // hide tiling. The smallest cascade is mostly surface detail (normals).
     this.cascades = [
-      new Cascade(128, 517, 0, 0.2, 1337),     // swell and wind sea, 31 m and up
+      new Cascade(opts.big || 128, 517, 0, 0.2, 1337),     // swell and wind sea, 31 m and up
       new Cascade(64, 61, 0.2, 0.8, 7331),     // 8 to 31 m
       new Cascade(64, 13.7, 0.8, 30, 4242),    // chop and ripples, 0.2 to 8 m
     ];

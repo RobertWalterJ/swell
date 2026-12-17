@@ -20,11 +20,18 @@ three.js is vendored in `vendor/` so it works offline.
 
 ## Controls
 
-- **Helm:** you start at the wheel. Hold `A` / `D` (or the arrow buttons) to steer. It centres when released.
-- **On foot:** `E` (or the Helm button) lets go of the wheel. `W A S D` walk, `Shift` runs, `Space` jumps. Jump the rail to swim, wade ashore on the island, and press `E` beside the ship to climb back aboard. Walk to the wheel and press `E` to sail again.
-- **Sails:** `W` trims in for more power, `S` eases and spills wind. Sails trim themselves to the apparent wind; the boat can't point closer than about 30 degrees.
-- **Camera:** drag to orbit, scroll or pinch to zoom.
-- **Menu:** sea-state presets (Calm, Breezy, Fresh, Gale, Storm, Shallows, Island), wind, swell, rolling waves, choppiness, whitecaps, water clarity, sea floor depth, the island, sun and cloud.
+The helm is a facsimile of a real yacht's kit (spec: `docs/HUD-SPEC.md`).
+
+| Action | Keyboard | Touch |
+|---|---|---|
+| Steer | `A` / `D` (centres when released) | The wheel, bottom left. It holds its angle; double-tap to centre |
+| Mainsheet | `W` trim in, `S` ease | The lever, bottom right |
+| Autopilot | `P` Auto/Standby, `O` Wind, `[` `]` one degree, `Shift` for ten | The keypad. Grabbing the wheel disengages it |
+| Leave or take the helm, climb aboard | `E` | The action button |
+| Walk, run, jump | `W A S D`, `Shift`, `Space` | Drag on the left (to the edge to run), Jump |
+| Chart range, chart, hide HUD, logbook | click the chart, `M`, `H`, `Esc` | tap the chart, top-right buttons |
+
+The autopilot keeps steering when you walk away from the wheel. The logbook holds the sea-state presets, swell, rolling waves, wind, sky, the ship, the island, the laker and settings (graphics quality, haptics, key hints).
 
 ## How it works
 
@@ -45,7 +52,10 @@ three.js is vendored in `vendor/` so it works offline.
 | Ships | `js/boat.js`, `assets/ships/` | Kenney's CC0 pirate ship (glTF), floated on a physics hull sized to it, with square sails braced to the wind; or the built-in procedural sloop |
 | Player | `js/player.js` | A character who takes the helm, walks the decks, jumps overboard, swims and wades ashore. On board, position is kept in the ship's frame so you ride the roll and pitch; decks, stairs and rails are found by casting rays at the drawn ship model, so no hand-made collider is needed. In the water you bob on the same waves the ship floats on. |
 | Island dressing | `js/main.js`, `js/seabed.js`, `assets/island/` | One art style throughout: Kenney's CC0 low-poly palms and rocks, and a stylized beach in flat colour bands taken from the same palette (dry sand, wet sand, sea bed, grass caps) with crisp edges and no photo textures |
-| Laker | `js/laker.js` | An original Great Lakes bulk freighter built in code from faceted shapes (190 m, pilothouse forward, engine house and funnel aft, 19 hatches, self-unloading boom). She steams at about 11 knots on a lane across your view, 320 m off, and heaves, pitches and rolls from four samples of the same water the boat floats on. Panel: Laker, Laker past me |
+| Instruments | `js/ui.js`, `index.html` | Drawn on 2D canvases like marine electronics: a compass tape with wind, autopilot, island and AIS marks; an analogue wind dial with red and green close-hauled sectors, the apparent-wind needle and a true-wind mark; a course-up chartplotter with the island's coast and 5 m line, your track and AIS targets with their closest point of approach; a data bar (boat speed, depth under the keel, heading, true wind, heel, sea height). Alarms for shallow water, grounding, being in irons and AIS collision risk. Values are damped as real displays are. Night (sun below the horizon) turns every instrument red |
+| Autopilot | `js/autopilot.js` | STBY, AUTO (hold a heading) and WIND (hold an angle to the true wind), a PD controller with a slow integral that trims out weather helm. No three.js, tested headless |
+| Phone quality | `js/main.js`, `js/ocean.js`, `js/caustics.js` | On touch devices (or by choice in Settings): render scale capped at 1.5, no MSAA, the largest wave cascade at 64 instead of 128 (CPU ocean 6.3 ms to 2.5 ms a frame on a desktop), a lighter water grid and a 256 caustics map |
+| Laker | `js/laker.js` | An original Great Lakes bulk freighter built in code from faceted shapes (190 m, pilothouse forward, engine house and funnel aft, 19 hatches, self-unloading boom). She steams at about 11 knots on a lane across your view, 320 m off, and heaves, pitches and rolls from four samples of the same water the boat floats on. Logbook: World, Laker and Send her past. Shows on the chart as an AIS target |
 
 The FFTs run on the CPU (about 5 ms a frame on a laptop). That is deliberate:
 the physics reads the very same displacement arrays the GPU draws, so the boat
@@ -60,6 +70,7 @@ advances the simulation without drawing, for testing on slow renderers.
 - Pirate ship, palms and rocks: [Pirate Kit](https://kenney.nl/assets/pirate-kit) by Kenney, CC0 (`assets/ships/` and `assets/island/`, licence beside each)
 - Caustics technique: Evan Wallace, [WebGL Water](https://github.com/evanw/webgl-water) (MIT). Reimplemented here for an FFT ocean, no code copied.
 - Character: RobotExpressive by Tomás Laulhé (Quaternius), CC0, from the three.js examples (`assets/characters/`)
+- Type: [Fraunces](https://github.com/undercasetype/Fraunces) and [IBM Plex Sans Condensed](https://github.com/IBM/plex), SIL Open Font License (`assets/fonts/`, licences beside them)
 - three.js 0.170 (MIT), vendored in `vendor/`
 
 ## References

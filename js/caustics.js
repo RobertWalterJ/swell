@@ -10,13 +10,15 @@ import { OCEAN_GLSL } from './oceanglsl.js';
 // of the floor around the camera's focus; the floor multiplies sunlight by
 // it. Outside the map the floor falls back to a cheaper drawn pattern.
 
-const RES = 512;     // light map texels
+const RES_HI = 512;  // light map texels
 const SIZE = 64;     // metres of floor the map covers
-const GRID = 320;    // surface grid cells along a side
+const GRID_HI = 320; // surface grid cells along a side (phones use less)
 const MARGIN = 20;   // extra surface around the map, for slanted rays
 
 export class Caustics {
-  constructor(renderer, oceanUniforms, sunDir) {
+  constructor(renderer, oceanUniforms, sunDir, lite = false) {
+    const RES = lite ? 256 : RES_HI, GRID = lite ? 200 : GRID_HI;
+    this.res = RES; this.grid = GRID;
     this.renderer = renderer;
     this.size = SIZE;
     this.centre = new THREE.Vector2();
@@ -102,7 +104,7 @@ export class Caustics {
 
   // focus: world x, z to centre the map on; floorDepth: typical depth there
   update(focusX, focusZ, floorDepth) {
-    const texel = SIZE / RES;
+    const texel = SIZE / this.res;
     this.centre.set(Math.round(focusX / texel) * texel, Math.round(focusZ / texel) * texel);
     // Sunlight slants under water, so the surface that lights this patch of
     // floor sits up-sun of it. Shift the grid to match.
@@ -111,7 +113,7 @@ export class Caustics {
     const tanT = sinT / Math.sqrt(Math.max(1 - sinT * sinT, 1e-3));
     const h = Math.hypot(L.x, L.z) || 1;
     const off = Math.min(floorDepth, 25) * tanT;
-    const gridStep = (SIZE + 2 * MARGIN) / GRID;
+    const gridStep = (SIZE + 2 * MARGIN) / this.grid;
     this.uniforms.uGridCentre.value.set(
       Math.round((this.centre.x + (L.x / h) * off) / gridStep) * gridStep,
       Math.round((this.centre.y + (L.z / h) * off) / gridStep) * gridStep,
