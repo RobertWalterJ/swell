@@ -5,6 +5,7 @@ import { makeSkyUniforms, makeSkyDome, sunFrom } from './sky.js';
 import { makeWaterGeometry, makeWaterMaterial, OceanTextures } from './water.js';
 import { makeOceanUniforms, syncOceanUniforms } from './oceanglsl.js';
 import { Interaction } from './interact.js';
+import { makeSeabed } from './seabed.js';
 import { BoatPhysics } from './boatphys.js';
 import { BoatView } from './boat.js';
 import { SPECS } from './boatphys.js';
@@ -17,6 +18,7 @@ const STORE = 'swell:settings';
 const DEFAULTS = {
   wind: 14, windFrom: 250, swell: 0.6, swellFrom: 220, swellPeriod: 10,
   rollHeight: 1.6, rollLength: 90, rollFrom: 235, rollSharp: 0.55,
+  floor: 0, clarity: 0.6,
   chop: 1.0, foam: 0.6, sunElev: 18, sunAz: 235, clouds: 0.45, boat: 'galleon',
 };
 const PRESETS = {
@@ -24,7 +26,11 @@ const PRESETS = {
   breezy: { wind: 14, swell: 0.6, swellPeriod: 10, chop: 1.0, foam: 0.6, clouds: 0.45, rollHeight: 1.6, rollLength: 90, rollSharp: 0.55 },
   fresh:  { wind: 22, swell: 1.0, swellPeriod: 11, chop: 1.15, foam: 0.75, clouds: 0.6, rollHeight: 2.8, rollLength: 110, rollSharp: 0.7 },
   gale:   { wind: 34, swell: 1.6, swellPeriod: 13, chop: 1.3, foam: 0.9, clouds: 0.85, rollHeight: 5.0, rollLength: 150, rollSharp: 0.7 },
+  storm:  { wind: 42, swell: 2.0, swellPeriod: 14, chop: 1.35, foam: 0.95, clouds: 0.95, rollHeight: 10, rollLength: 200, rollSharp: 0.8, floor: 0, sunElev: 6 },
+  shallows: { wind: 8, swell: 0.3, swellPeriod: 11, chop: 0.8, foam: 0.4, clouds: 0.25, rollHeight: 0.7, rollLength: 70, rollSharp: 0.4, floor: 7, clarity: 0.95, sunElev: 55 },
 };
+// Presets that don't mention the sea floor go back to open ocean.
+for (const k of ['calm', 'breezy', 'fresh', 'gale']) PRESETS[k].floor = 0;
 
 let S = { ...DEFAULTS };
 try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) { /* ignore */ }
@@ -75,6 +81,17 @@ const foamLife = () => 1.2 + 2.4 * S.foam;
 const water = new THREE.Mesh(makeWaterGeometry(), waterMat);
 water.frustumCulled = false;
 scene.add(water);
+const seabed = makeSeabed(skyU);
+scene.add(seabed);
+
+// Opaque pass for transparency: everything but the water, with depth.
+const sceneRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true });
+sceneRT.depthTexture = new THREE.DepthTexture(1, 1);
+sceneRT.depthTexture.type = THREE.UnsignedIntType;
+waterMat.uniforms.uSceneColor.value = sceneRT.texture;
+waterMat.uniforms.uSceneDepth.value = sceneRT.depthTexture;
+waterMat.uniforms.uNear.value = camera.near;
+waterMat.uniforms.uFar.value = camera.far;
 
 const sunLight = new THREE.DirectionalLight(0xffffff, 2.0);
 scene.add(sunLight);
@@ -138,6 +155,14 @@ function applyEnvironment() {
   skyU.uCloud.value = S.clouds;
   skyU.uCloudWind.value.set(Math.cos(wd), Math.sin(wd)).multiplyScalar(0.0004 * (4 + S.wind * 0.3));
   waterMat.uniforms.uFoamAmount.value = 0.7 + 0.5 * S.foam;
+  // Clarity sets how far you can see down: absorption per metre per colour,
+  // shaped like clear ocean water (red goes first, blue lasts longest).
+  const vis = THREE.MathUtils.lerp(4, 60, S.clarity);
+  const absorb = new THREE.Vector3(0.42, 0.075, 0.045).multiplyScalar(12 / vis);
+  waterMat.uniforms.uAbsorb.value.copy(absorb);
+  seabed.material.uniforms.uAbsorb.value.copy(absorb);
+  seabed.visible = S.floor > 0;
+  seabed.material.uniforms.uFloor.value = Math.max(S.floor, 3); // keep the floor below the keel
   const day = THREE.MathUtils.smoothstep(S.sunElev, -6, 12);
   sunLight.color.copy(skyU.uSunColor.value).multiplyScalar(0.8);
   sunLight.position.copy(skyU.uSunDir.value).multiplyScalar(100);
@@ -158,6 +183,8 @@ const sliders = [
   ['rollFrom', (v) => `${v}° ${compass(v)}`],
   ['rollSharp', (v) => (+v).toFixed(2)],
   ['chop', (v) => (+v).toFixed(2)],
+  ['clarity', (v) => `${Math.round(THREE.MathUtils.lerp(4, 60, v))} m visibility`],
+  ['floor', (v) => (+v > 0 ? `${v} m` : 'Open ocean')],
   ['foam', (v) => (+v).toFixed(2)],
   ['sunElev', (v) => `${v}°`],
   ['sunAz', (v) => `${v}° ${compass(v)}`],
@@ -221,6 +248,10 @@ function controlsStep(dt) {
 function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false);
+  const db = renderer.getDrawingBufferSize(new THREE.Vector2());
+  waterMat.uniforms.uResolution.value.copy(db);
+  // the opaque pass can be a little lower resolution: it is seen through water
+  sceneRT.setSize(Math.ceil(db.x * 0.75), Math.ceil(db.y * 0.75));
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -307,6 +338,13 @@ function tick(now) {
     hud.helm.style.left = `${50 + phys.rudder * 45}%`;
   }
   frame++;
+  seabed.position.set(water.position.x, 0, water.position.z);
+  // 1: what is under the water (floor, hull), with depth; 2: the full scene
+  water.visible = false;
+  renderer.setRenderTarget(sceneRT);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(null);
+  water.visible = true;
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }

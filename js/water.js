@@ -84,6 +84,14 @@ export function makeWaterMaterial(skyUniforms, oceanUniforms, sim) {
     uHullFwd: { value: new THREE.Vector2(1, 0) },
     uHullHalf: { value: new THREE.Vector2(4, 1.3) },
     uHullDeck: { value: 0 },
+    // what lies under the surface: an opaque pass rendered just before
+    uSceneColor: { value: null },
+    uSceneDepth: { value: null },
+    uResolution: { value: new THREE.Vector2(1, 1) },
+    uNear: { value: 0.3 },
+    uFar: { value: 20000 },
+    uAbsorb: { value: new THREE.Vector3(0.2, 0.035, 0.02) },
+    uRefract: { value: 0.035 },
   };
   return new THREE.ShaderMaterial({
     uniforms,
@@ -95,6 +103,7 @@ export function makeWaterMaterial(skyUniforms, oceanUniforms, sim) {
       varying vec3 vWorld;
       varying vec2 vRest;
       varying float vHeight;
+      varying float vViewZ;
       void main() {
         vec4 w = modelMatrix * vec4(position, 1.0);
         float dist = length(w.xz - cameraPosition.xz);
@@ -107,7 +116,9 @@ export function makeWaterMaterial(skyUniforms, oceanUniforms, sim) {
         vHeight = d.y;
         w.xyz += d;
         vWorld = w.xyz;
-        gl_Position = projectionMatrix * viewMatrix * w;
+        vec4 v = viewMatrix * w;
+        vViewZ = -v.z;
+        gl_Position = projectionMatrix * v;
       }`,
     fragmentShader: /* glsl */ `
       ${SKY_GLSL}
@@ -116,9 +127,19 @@ export function makeWaterMaterial(skyUniforms, oceanUniforms, sim) {
       uniform vec2 uSimOrigin;
       uniform float uSimSize, uSimOn, uHs, uFog, uFoamAmount, uFoamThr, uHullDeck;
       uniform vec2 uHullPos, uHullFwd, uHullHalf;
+      uniform sampler2D uSceneColor, uSceneDepth;
+      uniform vec2 uResolution;
+      uniform float uNear, uFar, uRefract;
+      uniform vec3 uAbsorb;
+      varying float vViewZ;
       varying vec3 vWorld;
       varying vec2 vRest;
       varying float vHeight;
+
+      float eyeDepth(vec2 uv) {
+        float z = texture2D(uSceneDepth, uv).r * 2.0 - 1.0;
+        return 2.0 * uNear * uFar / (uFar + uNear - z * (uFar - uNear));
+      }
 
       void main() {
         // Inside the hull and below its deck: nothing to draw.
@@ -171,7 +192,20 @@ export function makeWaterMaterial(skyUniforms, oceanUniforms, sim) {
           + scatter * uSunColor * sunUp * (2.2 * crest * back + 0.18 * nv * nv)
           + scatter * amb * 0.35 * (0.3 + crest)
           + deep * uSunColor * max(dot(N, L), 0.0) * 0.6;
-        vec3 col = mix(body, refl, fres);
+        // Transparency: look through the surface at what the opaque pass saw
+        // (sea floor, the hull below the waterline), bent by the waves, and
+        // dimmed by the water in between, red first (Beer-Lambert). With
+        // nothing near enough underneath, this fades to the body colour.
+        vec2 suv = gl_FragCoord.xy / uResolution;
+        float thick0 = eyeDepth(suv) - vViewZ;
+        vec2 ruv = suv + N.xz * uRefract * clamp(thick0 * 0.25, 0.0, 1.0);
+        float zr = eyeDepth(ruv);
+        if (zr < vViewZ) { ruv = suv; zr = eyeDepth(suv); }
+        float thick = max(zr - vViewZ, 0.0);
+        vec3 T = exp(-uAbsorb * thick);
+        vec3 behind = texture2D(uSceneColor, ruv).rgb;
+        vec3 under = behind * T + body * (1.0 - T);
+        vec3 col = mix(under, refl, fres);
 
         float shin = mix(1400.0, 90.0, smoothstep(30.0, 2500.0, dist));
         vec3 H = normalize(L + V);
