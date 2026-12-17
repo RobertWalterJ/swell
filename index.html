@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0b2233">
+<title>Swell</title>
+<meta name="claude:search" content="A 3D ocean simulator with a small sailing boat you can steer. Wind waves, swell and whitecaps are generated from a wave spectrum, and the boat floats, heels and rolls on the same water. Sliders set wind, swell, choppiness, sun and cloud, with presets from calm to gale. A sailing sandbox in the browser, like a lightweight ocean-rendering demo.">
+<style>
+  :root {
+    --ink: #eef3f6; --dim: #9fb3c0; --glass: rgba(9, 24, 36, 0.62); --edge: rgba(255, 255, 255, 0.12);
+    --accent: #5fd0c0; --warn: #f2b45c;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b2233; color: var(--ink); }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .glass { background: var(--glass); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid var(--edge); border-radius: 14px; }
+
+  /* top bar */
+  #top { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; gap: 8px; align-items: flex-start; pointer-events: none; }
+  #top > * { pointer-events: auto; }
+  .btn { appearance: none; border: 1px solid var(--edge); background: var(--glass); color: var(--ink); border-radius: 12px; height: 42px; min-width: 42px; padding: 0 12px; font: 600 14px/1 inherit; cursor: pointer; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  .btn:active, .btn.on { background: rgba(95, 208, 192, 0.35); }
+  .brand { font: 700 15px/42px inherit; letter-spacing: 0.08em; text-transform: uppercase; padding: 0 12px; }
+
+  /* instruments */
+  #hud { margin-left: auto; display: grid; grid-template-columns: repeat(5, auto); gap: 2px 14px; padding: 8px 14px; }
+  .k { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
+  .v { font: 600 17px/1.2 ui-monospace, "SF Mono", Menlo, monospace; font-variant-numeric: tabular-nums; }
+  #hSpeed { font-size: 22px; color: var(--accent); }
+
+  /* settings panel */
+  #panel { position: fixed; top: 64px; left: 12px; width: 300px; max-height: calc(100% - 180px); overflow-y: auto; padding: 14px; transform: translateX(-120%); transition: transform 0.25s ease; }
+  body.panel-open #panel { transform: none; }
+  #panel h2 { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); margin: 14px 0 6px; }
+  #panel h2:first-child { margin-top: 0; }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 8px 0; font-size: 13px; }
+  .row output { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .row input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+  .presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .presets .btn { height: 34px; padding: 0; font-size: 12px; }
+
+  /* helm */
+  #helm { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; padding: 10px; }
+  #helm .btn { height: 54px; min-width: 64px; font-size: 20px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .gauge { width: 140px; display: grid; gap: 6px; }
+  .bar { position: relative; height: 6px; background: rgba(255,255,255,0.12); border-radius: 3px; overflow: hidden; }
+  #hSail { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
+  #hHelm { position: absolute; top: -3px; width: 4px; height: 12px; margin-left: -2px; background: var(--warn); border-radius: 2px; }
+  .helmbar { overflow: visible; }
+
+  #help { position: fixed; right: 12px; top: 120px; width: 280px; padding: 14px; font-size: 13px; line-height: 1.5; display: none; }
+  body.help-open #help { display: block; }
+  #help p { margin: 0 0 8px; }
+  kbd { font: 600 11px ui-monospace, monospace; padding: 1px 5px; border: 1px solid var(--edge); border-radius: 4px; background: rgba(255,255,255,0.08); }
+
+  @media (max-width: 640px) {
+    #hud { grid-template-columns: repeat(3, auto); gap: 0 10px; padding: 6px 10px; }
+    #hud .wide { display: none; }
+    .brand { display: none; }
+    #panel { width: calc(100% - 24px); max-height: calc(100% - 200px); }
+    #helm .btn { min-width: 56px; }
+    .gauge { width: 90px; }
+  }
+</style>
+<script type="importmap">
+  { "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/" } }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="top">
+  <button class="btn" id="panelToggle" aria-label="Sea and sky settings">☰</button>
+  <div class="brand glass">Swell</div>
+  <div id="hud" class="glass">
+    <div class="k">Speed kn</div><div class="k">Heading</div><div class="k">Heel</div><div class="k wide">App. wind</div><div class="k wide">Sea Hs</div>
+    <div class="v" id="hSpeed">0.0</div><div class="v" id="hHdg">000°</div><div class="v" id="hHeel">0°</div><div class="v wide" id="hAwa">-</div><div class="v wide" id="hHs">-</div>
+  </div>
+  <button class="btn" id="helpToggle" aria-label="Help">?</button>
+</div>
+
+<div id="panel" class="glass">
+  <h2>Sea state</h2>
+  <div class="presets">
+    <button class="btn" data-preset="calm">Calm</button>
+    <button class="btn" data-preset="breezy">Breezy</button>
+    <button class="btn" data-preset="fresh">Fresh</button>
+    <button class="btn" data-preset="gale">Gale</button>
+  </div>
+  <h2>Wind</h2>
+  <label class="row">Speed <output id="windV"></output><input id="wind" type="range" min="0" max="45" step="1"></label>
+  <label class="row">From <output id="windFromV"></output><input id="windFrom" type="range" min="0" max="359" step="1"></label>
+  <h2>Swell</h2>
+  <label class="row">Height <output id="swellV"></output><input id="swell" type="range" min="0" max="4" step="0.1"></label>
+  <label class="row">From <output id="swellFromV"></output><input id="swellFrom" type="range" min="0" max="359" step="1"></label>
+  <label class="row">Period <output id="swellPeriodV"></output><input id="swellPeriod" type="range" min="5" max="18" step="1"></label>
+  <h2>Surface</h2>
+  <label class="row">Choppiness <output id="chopV"></output><input id="chop" type="range" min="0" max="1.6" step="0.05"></label>
+  <label class="row">Whitecaps <output id="foamV"></output><input id="foam" type="range" min="0" max="1" step="0.05"></label>
+  <h2>Sky</h2>
+  <label class="row">Sun height <output id="sunElevV"></output><input id="sunElev" type="range" min="-8" max="70" step="1"></label>
+  <label class="row">Sun bearing <output id="sunAzV"></output><input id="sunAz" type="range" min="0" max="359" step="1"></label>
+  <label class="row">Cloud <output id="cloudsV"></output><input id="clouds" type="range" min="0" max="1" step="0.05"></label>
+</div>
+
+<div id="help" class="glass">
+  <p><b>Helm:</b> hold <kbd>A</kbd> / <kbd>D</kbd> or the arrow buttons to put the tiller over. It centres when you let go.</p>
+  <p><b>Sails:</b> <kbd>W</kbd> trims in for more power, <kbd>S</kbd> eases and spills wind. Sails trim themselves to the wind; you can't sail closer than about 30° to it.</p>
+  <p><b>Camera:</b> drag to orbit, scroll or pinch to zoom.</p>
+  <p>The sea is a JONSWAP wind-wave spectrum plus a swell, summed with FFTs. Whitecaps form where crests fold over. The boat floats on the same water you see.</p>
+</div>
+
+<div id="helm" class="glass">
+  <button class="btn" data-hold="left" aria-label="Steer to port">◀</button>
+  <div class="gauge">
+    <div class="k">Sail</div><div class="bar"><div id="hSail"></div></div>
+    <div class="k">Helm</div><div class="bar helmbar"><div id="hHelm"></div></div>
+  </div>
+  <button class="btn" data-hold="right" aria-label="Steer to starboard">▶</button>
+  <button class="btn" data-hold="ease" aria-label="Ease sails">−</button>
+  <button class="btn" data-hold="trim" aria-label="Trim sails">+</button>
+</div>
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>
