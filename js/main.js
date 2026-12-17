@@ -11,6 +11,7 @@ import { Bathymetry, OPEN_OCEAN } from './bathy.js';
 import { BoatPhysics } from './boatphys.js';
 import { BoatView } from './boat.js';
 import { Player } from './player.js';
+import { Laker } from './laker.js';
 import { SPECS } from './boatphys.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -21,7 +22,7 @@ const STORE = 'swell:settings';
 const DEFAULTS = {
   wind: 14, windFrom: 250, swell: 0.6, swellFrom: 220, swellPeriod: 10,
   rollHeight: 1.6, rollLength: 90, rollFrom: 235, rollSharp: 0.55,
-  floor: 0, clarity: 0.6, island: false,
+  floor: 0, clarity: 0.6, island: false, laker: true,
   chop: 1.0, foam: 0.6, sunElev: 18, sunAz: 235, clouds: 0.45, boat: 'galleon',
 };
 const PRESETS = {
@@ -171,42 +172,6 @@ let player = null;
 const islandProps = new THREE.Group();
 scene.add(islandProps);
 const propModels = {};
-// Poly Haven CC0 sand textures for the beach and the sea floor.
-function loadSand() {
-  const tl = new THREE.TextureLoader();
-  const dir = './assets/island/sand/';
-  const aniso = renderer.capabilities.getMaxAnisotropy();
-  const get = (f, srgb) => new Promise((res) => tl.load(dir + f, (t) => {
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = aniso;
-    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-    res(t);
-  }, undefined, () => res(null)));
-  return Promise.all([
-    get('coast_sand_01_diff_1k.jpg', true), get('coast_sand_01_nor_gl_1k.jpg', false),
-    get('damp_beach_sand_diff_1k.jpg', true), get('damp_beach_sand_nor_gl_1k.jpg', false),
-  ]).then(([d, dn, w, wn]) => {
-    if (!d || !dn || !w || !wn) return;
-    const u = seabed.material.uniforms;
-    u.uSandDry.value = d; u.uSandDryN.value = dn; u.uSandWet.value = w; u.uSandWetN.value = wn;
-    u.uTexOn.value = 1;
-  });
-}
-
-// Poly Haven's CC0 Island Tree 02 (photo-scanned), simplified for the web.
-async function loadTree() {
-  try {
-    const dir = './assets/island/tree/';
-    const json = await (await fetch(dir + 'island_tree_02.gltf.json')).json();
-    const scene = (await new GLTFLoader().parseAsync(gltfJsonToGlb(json), dir)).scene;
-    scene.traverse((o) => {
-      // leaves are cut-out cards: alpha test, not blending (no sorting trouble)
-      if (o.isMesh && o.material.transparent) { o.material.transparent = false; o.material.alphaTest = 0.5; }
-    });
-    propModels.tree = scene;
-  } catch (e) { console.warn('Tree failed to load', e); }
-}
-
 async function loadProps() {
   const dir = './assets/island/';
   const names = ['palm-detailed-bend', 'palm-detailed-straight', 'rocks-a', 'rocks-c'];
@@ -232,22 +197,14 @@ function dressIsland() {
     o.rotation.y = rnd() * Math.PI * 2;
     islandProps.add(o);
   };
-  for (let i = 0, palms = 0; i < 400 && palms < 11; i++) {
+  for (let i = 0, palms = 0; i < 400 && palms < 18; i++) {
     const a = rnd() * Math.PI * 2, r = rnd() * (bathy.R + 10);
     const x = bathy.cx + Math.cos(a) * r, z = bathy.cz + Math.sin(a) * r;
     const h = -bathy.depth(x, z);
-    if (h < 0.7 || h > 3) continue;
+    if (h < 0.7) continue;
+    if (islandProps.children.some((o) => Math.hypot(o.position.x - x, o.position.z - z) < 4)) continue;
     put(rnd() < 0.6 ? 'palm-detailed-bend' : 'palm-detailed-straight', x, z, 2 + rnd() * 0.6, 0.1);
     palms++;
-  }
-  for (let i = 0, trees = 0; i < 400 && trees < 5; i++) {
-    const a = rnd() * Math.PI * 2, r = rnd() * (bathy.R - 5);
-    const x = bathy.cx + Math.cos(a) * r, z = bathy.cz + Math.sin(a) * r;
-    const h = -bathy.depth(x, z);
-    if (h < 1.6) continue;
-    if (islandProps.children.some((o) => Math.hypot(o.position.x - x, o.position.z - z) < 9)) continue;
-    put('tree', x, z, 2.4 + rnd() * 0.8, 0.15);
-    trees++;
   }
   for (let i = 0, rocks = 0; i < 400 && rocks < 9; i++) {
     const a = rnd() * Math.PI * 2, r = bathy.R - 10 + rnd() * 70;
@@ -345,6 +302,19 @@ $('islandBtn').addEventListener('click', () => {
   if (S.island) placeIsland();
   applyEnvironment(); save();
 });
+// A Great Lakes freighter steaming past on a lane across your view.
+const laker = new Laker(scene, ocean);
+function lakerRoute(lead) {
+  const v = camera.getWorldDirection(new THREE.Vector3());
+  laker.route(phys.pos[0], phys.pos[2], v.x, v.z, 320, lead);
+}
+function applyLaker() {
+  if (S.laker && !laker.group.visible) lakerRoute(500);
+  laker.group.visible = S.laker;
+  $('lakerBtn').classList.toggle('on', S.laker);
+}
+$('lakerBtn').addEventListener('click', () => { S.laker = !S.laker; applyLaker(); save(); });
+$('lakerHere').addEventListener('click', () => { S.laker = true; laker.group.visible = false; applyLaker(); save(); });
 $('islandHere').addEventListener('click', () => {
   S.island = true;
   placeIsland();
@@ -356,9 +326,10 @@ document.querySelectorAll('[data-boat]').forEach((b) => {
   b.classList.toggle('on', b.dataset.boat === (model ? 'galleon' : 'sloop'));
   b.addEventListener('click', () => { S.boat = b.dataset.boat; save(); location.reload(); });
 });
-await Promise.all([loadProps(), loadTree(), loadSand()]);
+await loadProps();
 boat.update();
 player = new Player({ scene, boat, phys, ocean, bathy, model: await loadCharacter() });
+applyLaker();
 bathy.set({ base: OPEN_OCEAN });
 placeIsland();
 syncUI();
@@ -498,9 +469,12 @@ function tick(now) {
   const smooth = prevTarget.clone().lerp(tgt, 1 - Math.exp(-dt * 4));
   const delta = smooth.clone().sub(prevTarget);
   prevTarget.copy(smooth);
-  controls.target.copy(smooth);
-  camera.position.add(delta);
-  controls.update();
+  laker.update(dt, camera.position, camera.getWorldDirection(new THREE.Vector3()));
+  if (!window.__camHold) { // tests can park the camera
+    controls.target.copy(smooth);
+    camera.position.add(delta);
+    controls.update();
+  }
   // keep the camera above the water
   const wy = ocean.heightAt(camera.position.x, camera.position.z) + 0.8;
   if (camera.position.y < wy) camera.position.y = wy;
@@ -553,4 +527,4 @@ function tick(now) {
 requestAnimationFrame(tick);
 // Test hook: advance the world without drawing (for slow software renderers).
 const fastForward = (sec) => { for (let t = 0; t < sec; t += 1 / 60) { stepWorld(1 / 60); if ((t * 60 | 0) % 10 === 0) oceanTex.update(); } oceanTex.update(); prevTarget.set(phys.pos[0], phys.pos[1] + 1.4, phys.pos[2]); };
-window.__swell = { ocean, phys, camera, controls, S, sim, fastForward, bathy, caustics, placeIsland, islandProps, boat, THREE, player };
+window.__swell = { ocean, phys, camera, controls, S, sim, fastForward, bathy, caustics, placeIsland, islandProps, boat, THREE, player, laker };

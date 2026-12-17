@@ -1,6 +1,0 @@
-Island Tree 02, from Poly Haven (https://polyhaven.com/a/island_tree_02)
-Scanning and processing: Rob Tuytel. Cleanup and processing: Rico Cilliers.
-License: CC0 1.0 (public domain). https://creativecommons.org/publicdomain/zero/1.0/
-
-Changed for Swell: simplified to 8% of its triangles with gltfpack
-(meshoptimizer) so it can be drawn in a browser; 1k textures as published.

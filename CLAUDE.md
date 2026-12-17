@@ -7,6 +7,7 @@ Notes for Claude sessions working in this repo.
 - Browser storage uses the `swell:` prefix.
 - `js/oceanglsl.js` must evaluate the waves exactly as `js/ocean.js` does (same Gerstner formula, same cascade sampling, same shoaling and breaking), or the boat will float on different water from the one drawn. Likewise `BATHY_GLSL` must match `Bathymetry.depth()` in `js/bathy.js`.
 - Models are CC0 glTF stored as JSON with the buffer embedded (`assets/ships/`, `assets/island/`, `assets/characters/`), each with its licence beside it. Keep any new asset's licence file next to it.
+- One art style: flat-shaded low-poly (Kenney kits, Quaternius, or shapes built in code like `js/laker.js`). No photo-scanned models or photo textures next to them; the owner found the mix jarring.
 - No em dashes in user-facing copy or docs.
 
 ## PWA identity rules (shared origin)

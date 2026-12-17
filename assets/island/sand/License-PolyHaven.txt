@@ -1,7 +1,0 @@
-Sand textures from Poly Haven, CC0 1.0 (public domain).
-https://creativecommons.org/publicdomain/zero/1.0/
-
-coast_sand_01    https://polyhaven.com/a/coast_sand_01
-damp_beach_sand  https://polyhaven.com/a/damp_beach_sand
-
-1k JPG colour (diff) and OpenGL normal (nor_gl) maps, unchanged.
