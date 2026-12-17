@@ -8,7 +8,8 @@ Notes for Claude sessions working in this repo.
 - `js/oceanglsl.js` must evaluate the waves exactly as `js/ocean.js` does (same Gerstner formula, same cascade sampling, same shoaling and breaking), or the boat will float on different water from the one drawn. Likewise `BATHY_GLSL` must match `Bathymetry.depth()` in `js/bathy.js`.
 - Models are CC0 glTF stored as JSON with the buffer embedded (`assets/ships/`, `assets/island/`, `assets/characters/`), each with its licence beside it. Keep any new asset's licence file next to it.
 - One art style: flat-shaded low-poly (Kenney kits, Quaternius, or shapes built in code like `js/laker.js`). No photo-scanned models or photo textures next to them; the owner found the mix jarring.
-- The HUD is a facsimile of real yacht kit (`docs/HUD-SPEC.md`): add instruments the way marine electronics draw them, and keep touch targets 48 px or more, frequent controls in the bottom thumb zone, and `env(safe-area-inset-*)` on fixed elements. `js/autopilot.js` stays free of three.js.
+- Two HUD screens: Simple (default, plain words, for people who don't sail) and Instruments. Keep sailing jargon off the Simple screen. Fast speed is `phys.drive = 5` (forward sail drive only, at the centre of mass); Realistic is 1.
+- The Instruments HUD is a facsimile of real yacht kit (`docs/HUD-SPEC.md`): add instruments the way marine electronics draw them, and keep touch targets 48 px or more, frequent controls in the bottom thumb zone, and `env(safe-area-inset-*)` on fixed elements. `js/autopilot.js` stays free of three.js.
 - No em dashes in user-facing copy or docs.
 
 ## PWA identity rules (shared origin)

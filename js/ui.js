@@ -1,6 +1,8 @@
-// Everything on screen: the title, the yacht instruments (compass tape, wind
-// dial, chartplotter, data bar), alarms, touch controls and the logbook.
-// The instruments copy real marine electronics; see docs/HUD-SPEC.md.
+// Everything on screen: the title, the HUD, alarms, touch controls, the
+// coach and the menu. Two screens: Simple (default: speed, a sail bar, a
+// wind widget, where to go) and Instruments, which copies real marine
+// electronics (compass tape, wind dial, chartplotter, data bar, autopilot;
+// see docs/HUD-SPEC.md).
 // No three.js here: main.js hands over plain numbers each frame.
 
 const $ = (id) => document.getElementById(id);
@@ -29,12 +31,29 @@ export function pointOfSail(twa) {
   return 'Running';
 }
 
+// How well the sails are drawing at a true wind angle, 0..1, and what to
+// tell the player. Plain words: no sailing jargon on the Simple screen.
+export function sailTrim(twa) {
+  const a = Math.abs(twa);
+  if (a < 30) return [0, 'Into the wind · turn away', 'bad'];
+  if (a < 45) return [(a - 30) / 15 * 0.6, 'Too close to the wind · turn away a little', 'warn'];
+  if (a < 75) return [0.9, 'Close to the wind · good', ''];
+  if (a < 120) return [1, 'Wind on the side · good', ''];
+  if (a < 155) return [0.85, 'Wind behind · good', ''];
+  return [0.7, 'Wind right behind', ''];
+}
+const fmtT = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+const fmtD = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`);
+
 export class UI {
   constructor({ S, save, touch }) {
     this.S = S; this.save = save; this.touch = touch;
     document.body.classList.toggle('touch', touch);
-    this.input = { wheel: 0, wheelHeld: false, grabbed: false, sheet: null, move: { x: 0, y: 0 }, run: false, jump: false };
-    this.cb = { action() {}, ap() {}, start() {} };
+    this.input = { wheel: 0, wheelHeld: false, grabbed: false, sheet: null, steer: 0, move: { x: 0, y: 0 }, run: false, jump: false };
+    this.cb = { action() {}, ap() {}, start() {}, sails() {}, speed() {}, run() {}, free() {} };
+    this.coachState = { step: this.S.coached ? 9 : 0, steerT: 0, t: 0, last: {}, irons: 0, shownFor: -1 };
+    this.hudMode = this.S.hud === 'pro' ? 'pro' : 'simple';
+    document.body.classList.toggle('simple', this.hudMode === 'simple');
     this.range = 0.25; // chart range, nm
     this.track = [];
     this.chartData = { coast: null, shoal: null };
@@ -107,7 +126,13 @@ export class UI {
   // --- top bar, chart, HUD toggle ----------------------------------------
   _wireTop() {
     const chart = () => { document.body.classList.toggle('chart-off'); this.S.chartOff = document.body.classList.contains('chart-off'); this.save(); };
-    const hud = () => document.body.classList.toggle('hud-off');
+    // H and the button cycle: Simple, Instruments, hidden
+    const hud = () => {
+      const b = document.body;
+      if (b.classList.contains('hud-off')) { b.classList.remove('hud-off'); this.setHud('simple'); this.toast('Simple screen'); }
+      else if (this.hudMode === 'simple') { this.setHud('pro'); this.toast('Instruments screen'); }
+      else { b.classList.add('hud-off'); }
+    };
     document.body.classList.toggle('chart-off', !!this.S.chartOff);
     $('chartBtn').addEventListener('click', chart);
     $('hudBtn').addEventListener('click', hud);
@@ -125,10 +150,17 @@ export class UI {
     // a tap anywhere brings a hidden HUD back on touch
     $('view').addEventListener('dblclick', () => document.body.classList.remove('hud-off'));
   }
+  setHud(mode) {
+    this.hudMode = mode;
+    document.body.classList.toggle('simple', mode === 'simple');
+    this.S.hud = mode; this.save();
+    document.querySelectorAll('[data-hud]').forEach((x) => x.classList.toggle('on', x.dataset.hud === mode));
+    this._dirty = true;
+  }
   cycleRange() {
     const r = [0.1, 0.25, 0.5, 1, 2];
     this.range = r[(r.indexOf(this.range) + 1) % r.length];
-    $('chRange').textContent = `${this.range} nm`;
+    this._dirty = true;
     this.buzz(8);
   }
 
@@ -169,6 +201,17 @@ export class UI {
       set();
       b.addEventListener('click', () => { this.S[key] = this.S[key] === false; this.save(); set(); if (key === 'hints') this._showHints(); });
     };
+    document.querySelectorAll('[data-hud]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.hud === this.hudMode);
+      b.addEventListener('click', () => this.setHud(b.dataset.hud));
+    });
+    const spd = () => document.querySelectorAll('[data-spd]').forEach((x) => x.classList.toggle('on', x.dataset.spd === (this.S.speed || 'arcade')));
+    spd();
+    document.querySelectorAll('[data-spd]').forEach((b) => b.addEventListener('click', () => { this.S.speed = b.dataset.spd; this.save(); spd(); this.cb.speed(); }));
+    $('runBtn').addEventListener('click', () => { this.openLog(false); this.cb.run(); });
+    $('freeBtn').addEventListener('click', () => { this.openLog(false); this.cb.free(); });
+    $('resAgain').addEventListener('click', () => { $('result').classList.remove('show'); this.cb.run(); });
+    $('resFree').addEventListener('click', () => { $('result').classList.remove('show'); this.cb.free(); });
     flag('hapBtn', 'haptics');
     flag('hintBtn', 'hints');
   }
@@ -254,10 +297,87 @@ export class UI {
     jump.addEventListener('pointercancel', jup);
     jump.addEventListener('pointerleave', jup);
     $('actT').addEventListener('click', () => { this.cb.action(); this.buzz(15); });
+
+    // Simple screen: hold an arrow to turn; let go and the rudder centres.
+    const held = new Map();
+    const steerBtn = (id, dir) => {
+      const b = $(id);
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); held.set(id, dir); b.classList.add('on'); this.input.grabbed = true; this.buzz(6); sync(); });
+      const off = () => { held.delete(id); b.classList.remove('on'); sync(); };
+      b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off); b.addEventListener('lostpointercapture', off);
+    };
+    const sync = () => { let v = 0; for (const d of held.values()) v += d; this.input.steer = Math.max(-1, Math.min(1, v)); };
+    steerBtn('steerL', -1); steerBtn('steerR', 1);
+    $('sailT').addEventListener('click', () => { this.cb.sails(); this.buzz(10); });
   }
 
   // --- chart data --------------------------------------------------------
   setIsland(coast, shoal) { this.chartData.coast = coast; this.chartData.shoal = shoal; }
+
+  // --- course feedback ---------------------------------------------------
+  finished(t, best, isBest) {
+    $('resT').textContent = fmtT(t);
+    $('resB').textContent = isBest ? 'New best time' : `Best ${fmtT(best)}`;
+    $('result').classList.add('show');
+    this.buzz([20, 40, 20, 40, 60]);
+  }
+  hideResult() { $('result').classList.remove('show'); }
+
+  // Coach: one short tip at a time, until the player has done the thing.
+  _coach(d) {
+    const c = this.coachState, el = $('coach');
+    const dt = 1 / 10; // called every 6 frames
+    c.t += dt;
+    let msg = '';
+    const steerTxt = this.touch ? 'Hold the <b>arrows</b> in the bottom corners to steer.' : 'Steer with <b>A</b> and <b>D</b>.';
+    const atHelm = d.mode === 'helm' && !document.body.classList.contains('log-open');
+    if (atHelm && c.step === 0) {
+      msg = `${steerTxt} There's no engine: the wind fills the sails for you.`;
+      if (d.steering) c.steerT += dt;
+      if (c.steerT > 1.2) { c.step = 1; c.t = 0; }
+    } else if (atHelm && c.step === 1) {
+      msg = d.course && d.course.state === 'running' ? `Follow the <b>gold light</b> to buoy ${d.course.index + 1}. Watch the bar under your speed: keep it full.` : 'Watch the bar under your speed: keep it full by keeping the wind off the bow.';
+      if (c.t > 9) { c.step = 9; this.S.coached = true; this.save(); }
+    } else if (atHelm) {
+      // tips when they are needed, not more than once every 40 s each
+      const can = (k) => !(c.last[k] > c.t - 40);
+      if (Math.abs(d.twa) < 35 && d.bsp < 3 && d.tws > 3) c.irons += dt; else c.irons = 0;
+      if (c.irons > 2.5 && can('irons')) { c.last.irons = c.t; c.cur = 'irons'; c.until = c.t + 7; }
+      const cr = d.course;
+      if (cr && cr.state === 'running' && cr.upwind && cr.index !== c.shownFor && can('tack')) {
+        c.shownFor = cr.index; c.last.tack = c.t; c.cur = 'tack'; c.until = c.t + 9;
+      }
+      if (c.cur && c.t < c.until) {
+        msg = c.cur === 'irons'
+          ? "You're pointing into the wind, so the sails can't fill. <b>Turn away</b> until the bar fills."
+          : 'This buoy is <b>upwind</b>. You can\'t sail straight at it: zig-zag, about 50° off the wind each way.';
+      } else c.cur = null;
+    }
+    if (el._m !== msg) { if (msg) el.innerHTML = msg; el._m = msg; el.classList.toggle('show', !!msg); }
+  }
+
+  // The marker over the next buoy, every frame so it stays glued to it.
+  _waypoint(d) {
+    const el = $('wp'), w = d.wp;
+    const on = !!w && d.course && d.course.state === 'running' && !document.body.classList.contains('hud-off');
+    el.classList.toggle('off', !on);
+    if (!on) return;
+    const W = innerWidth, H = innerHeight, pad = 46;
+    let x = w.sx, y = w.sy, edge = false;
+    if (w.behind || x < pad || x > W - pad) {
+      // off screen: pin it to the side to turn toward, arrow pointing there
+      const right = w.behind ? x < W / 2 : x > W / 2;
+      x = right ? W - pad - 10 : pad + 10;
+      y = w.behind ? H * 0.45 : Math.max(H * 0.25, Math.min(H * 0.62, y));
+      edge = true;
+      el.querySelector('.ar').style.transform = right ? 'none' : 'rotate(180deg)';
+    } else y = Math.max(pad + 70, Math.min(H - pad, y));
+    el.classList.toggle('edge', edge);
+    el.style.left = `${x}px`; el.style.top = `${y}px`;
+    const txt = `${d.course.index + 1} · ${fmtD(d.course.dist)}`;
+    const tag = el.querySelector('.tag');
+    if (tag._t !== txt) { tag.textContent = txt; tag._t = txt; }
+  }
 
   _readColours() {
     const cs = getComputedStyle(document.body);
@@ -288,8 +408,9 @@ export class UI {
     }
     if (this.frame % 2 === 0) { this._tape(d); this._dial(d); }
     if (this.frame % 3 === 0) this._chart(d);
-    if (this.touch && this.frame % 2 === 0) this._wheel(d);
-    if (this.frame % 6 === 0) this._text(d);
+    if (this.touch && this.hudMode === 'pro' && this.frame % 2 === 0) this._wheel(d);
+    if (this.frame % 6 === 0) { this._text(d); this._coach(d); }
+    this._waypoint(d);
   }
 
   _text(d) {
@@ -299,7 +420,7 @@ export class UI {
     if (d.mode === 'helm') {
       if (d.ap.mode === 'auto') txt = `Autopilot <b>${String(Math.round(d.ap.target)).padStart(3, '0')}°</b>`;
       else if (d.ap.mode === 'wind') txt = `Wind vane <b>${Math.abs(Math.round(d.ap.twa))}° ${d.ap.twa >= 0 ? 'S' : 'P'}</b>`;
-      else txt = 'Hand steering';
+      else txt = this.hudMode === 'simple' ? 'At the wheel' : 'Hand steering';
     } else txt = d.status;
     if (chip._t !== txt) { chip.querySelector('span').innerHTML = txt; chip._t = txt; }
     chip.classList.toggle('ap', d.mode === 'helm' && d.ap.mode !== 'stby');
@@ -329,8 +450,38 @@ export class UI {
 
     // point of sail
     const pos = $('pos'), ps = pointOfSail(d.twa);
-    pos.textContent = ps;
-    pos.style.color = ps === 'In irons' ? this.col.amber : this.col.dim;
+    const [eff, words, lvl] = sailTrim(d.twa);
+    if (this.hudMode === 'simple') {
+      pos.textContent = 'Wind';
+      pos.style.color = this.col.dim;
+    } else {
+      pos.textContent = ps;
+      pos.style.color = ps === 'In irons' ? this.col.amber : this.col.dim;
+    }
+
+    // Simple screen: speed, how well the sails draw, in words
+    set('smSpd', d.bsp.toFixed(1));
+    const fill = $('smFill'), sails = d.sail;
+    const shown = sails < 0.05 ? 0 : eff * Math.max(sails, 0.15);
+    fill.style.width = `${Math.round(shown * 100)}%`;
+    fill.style.background = sails < 0.05 ? this.col.dim : lvl === 'bad' ? this.col.port : lvl === 'warn' ? this.col.amber : this.col.stbd;
+    set('smTxt', sails < 0.05 ? (this.touch ? 'Sails down · tap Sails to raise' : 'Sails down · press W to raise') : sails < 0.6 && lvl === '' ? `Half sail · ${words.split(' · ')[0].toLowerCase()}` : words);
+    if (this.touch) {
+      const tgt = this.input.sheet !== null ? this.input.sheet : sails;
+      const sb = $('sailT').querySelector('b'), lab = tgt < 0.05 ? 'Down' : tgt < 0.75 ? 'Half' : 'Full';
+      if (sb.textContent !== lab) sb.textContent = lab;
+    }
+
+    set('chRange', this.hudMode === 'simple' ? `Map · ${Math.round(this.range * NM / 10) * 10} m` : `${this.range} nm`);
+    set('chMode', this.hudMode === 'simple' ? (this.touch ? '' : 'Tap to zoom') : 'Course up');
+
+    // the objective
+    const ob = $('obj'), cr = d.course;
+    let oh = '';
+    if (cr && cr.state === 'running') oh = `<span>Island Run</span><span class="sep"></span><span>Buoy <b>${cr.index + 1}</b> of ${cr.n}</span><span class="sep"></span><span class="num">${fmtD(cr.dist)}</span><span class="sep"></span><span class="num">${fmtT(cr.t)}</span>`;
+    else if (cr && cr.state === 'done') oh = `<span>Island Run</span><span class="sep"></span><span>Finished <b class="num">${fmtT(cr.t)}</b></span>`;
+    if (ob._h !== oh) { ob.innerHTML = oh; ob._h = oh; }
+    ob.classList.toggle('off', !oh);
 
     // prompt and action button
     const pr = $('prompt');
@@ -346,18 +497,24 @@ export class UI {
     // key hints at the helm
     const h = $('hints');
     if (!this.touch && this.S.hints !== false) {
-      const want = d.mode === 'helm'
-        ? '<span><kbd>A</kbd><kbd>D</kbd>steer</span><span><kbd>W</kbd><kbd>S</kbd>sheet</span><span><kbd>P</kbd>autopilot</span><span><kbd>[</kbd><kbd>]</kbd>adjust</span><span><kbd>E</kbd>leave helm</span><span><kbd>M</kbd>chart</span><span><kbd>Esc</kbd>logbook</span>'
-        : '<span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>walk</span><span><kbd>Shift</kbd>run</span><span><kbd>Space</kbd>jump</span><span><kbd>Esc</kbd>logbook</span>';
+      const want = d.mode !== 'helm'
+        ? '<span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>walk</span><span><kbd>Shift</kbd>run</span><span><kbd>Space</kbd>jump</span><span><kbd>Esc</kbd>menu</span>'
+        : this.hudMode === 'simple'
+          ? '<span><kbd>A</kbd><kbd>D</kbd>steer</span><span><kbd>W</kbd><kbd>S</kbd>sails up, down</span><span><kbd>E</kbd>leave the wheel</span><span><kbd>H</kbd>instruments</span><span><kbd>Esc</kbd>menu</span>'
+          : '<span><kbd>A</kbd><kbd>D</kbd>steer</span><span><kbd>W</kbd><kbd>S</kbd>sheet</span><span><kbd>P</kbd>autopilot</span><span><kbd>[</kbd><kbd>]</kbd>adjust</span><span><kbd>E</kbd>leave helm</span><span><kbd>M</kbd>chart</span><span><kbd>Esc</kbd>menu</span>';
       if (h._h !== want) { h.innerHTML = want; h._h = want; this._showHints(); }
     }
 
     // alarms
     const al = [];
-    if (d.aground) al.push(['red', 'Aground']);
-    else if (shallow) al.push(['', `Shallow ${d.depth.toFixed(1)} m`]);
-    if (d.mode === 'helm' && Math.abs(d.twa) < 28 && d.tws > 3) al.push(['', 'In irons · bear away']);
-    for (const t of d.targets) {
+    const simple = this.hudMode === 'simple';
+    if (d.aground) al.push(['red', simple ? 'Run aground · steer for deep water' : 'Aground']);
+    else if (shallow) al.push(['', simple ? 'Shallow water' : `Shallow ${d.depth.toFixed(1)} m`]);
+    if (!simple && d.mode === 'helm' && Math.abs(d.twa) < 28 && d.tws > 3) al.push(['', 'In irons · bear away']);
+    if (simple) for (const t of d.targets) {
+      if (t.cpa < 0.12 * NM && t.tcpa > 0 && t.tcpa < 240) al.push(['red', 'Ship on a collision course']);
+    }
+    else for (const t of d.targets) {
       if (t.cpa < 0.15 * NM && t.tcpa > 0 && t.tcpa < 600) al.push(['red', `AIS ${t.name} · CPA ${(t.cpa / NM).toFixed(2)} nm in ${Math.max(1, Math.round(t.tcpa / 60))} min`]);
     }
     const key = al.map((a) => a[1].replace(/[\d.]+/g, '')).join('|');
@@ -412,7 +569,8 @@ export class UI {
       else { g.arc(px, 7, 4, 0, TAU); g.fill(); }
       if (label) { g.font = font(9, 700); g.textAlign = 'left'; g.fillText(label, px + 8, 10); }
     };
-    if (d.island) mark(d.island.bearing, '#d9c38a', `${(d.island.range / NM).toFixed(2)}`, 'dot');
+    if (d.island && this.hudMode !== 'simple') mark(d.island.bearing, '#d9c38a', `${(d.island.range / NM).toFixed(2)}`, 'dot');
+    if (d.course && d.course.state === 'running') mark(d.course.bearing, '#ffd25a', String(d.course.index + 1), 'dot');
     for (const t of d.targets) mark(t.bearing, C.stbd, '', 'ais');
     mark(d.twd, C.tw, 'TW', 'down');
     if (d.mode === 'helm' && d.ap.mode !== 'stby') mark(d.ap.target, C.ap, '', 'bug');
@@ -426,8 +584,48 @@ export class UI {
     g.beginPath(); g.moveTo(cx, h); g.lineTo(cx - 5, h - 8); g.lineTo(cx + 5, h - 8); g.fill();
   }
 
+  // Simple wind widget: the ship from above, the wind as a big arrow, and
+  // the no-go zone in red ahead of the bow.
+  _windSimple(d) {
+    const { g, w } = fitCanvas($('dial').querySelector('canvas'));
+    const C = this.col, c = w / 2, R = w / 2 - 2;
+    g.clearRect(0, 0, w, w);
+    g.fillStyle = 'rgba(4,10,13,0.88)'; g.beginPath(); g.arc(c, c, R, 0, TAU); g.fill();
+    g.strokeStyle = C.line; g.lineWidth = 1; g.stroke();
+    const P = (deg, r) => [c + Math.sin(deg * D2R) * r, c - Math.cos(deg * D2R) * r];
+    // no-go zone: within 30 degrees either side of the bow
+    const bad = Math.abs(d.twa) < 35;
+    g.fillStyle = bad ? 'rgba(229,72,77,0.45)' : 'rgba(229,72,77,0.18)';
+    g.beginPath(); g.moveTo(c, c); g.arc(c, c, R * 0.94, (-30 - 90) * D2R, (30 - 90) * D2R); g.closePath(); g.fill();
+    g.fillStyle = bad ? '#ffb3b5' : 'rgba(255,179,181,0.7)'; g.font = font(Math.max(8, R * 0.12), 700); g.textAlign = 'center'; g.textBaseline = 'middle';
+    { const [lx, ly] = P(0, R * 0.72); g.fillText('NO GO', lx, ly); }
+    // the ship
+    const s = R * 0.34;
+    g.fillStyle = C.ink; g.globalAlpha = 0.9;
+    g.beginPath(); g.moveTo(c, c - s); g.bezierCurveTo(c + s * 0.5, c - s * 0.4, c + s * 0.42, c + s * 0.6, c + s * 0.3, c + s * 0.9);
+    g.lineTo(c - s * 0.3, c + s * 0.9); g.bezierCurveTo(c - s * 0.42, c + s * 0.6, c - s * 0.5, c - s * 0.4, c, c - s); g.fill();
+    g.globalAlpha = 1;
+    // wind arrow: comes in from the rim, pointing at the ship
+    const a = d.twa;
+    const [x0, y0] = P(a, R * 0.95), [x1, y1] = P(a, R * 0.5);
+    g.strokeStyle = C.tw; g.fillStyle = C.tw; g.lineWidth = Math.max(3, R * 0.07); g.lineCap = 'round';
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    const [ha, hb] = [P(a + 13, R * 0.62), P(a - 13, R * 0.62)];
+    const [hx, hy] = P(a, R * 0.42);
+    g.beginPath(); g.moveTo(hx, hy); g.lineTo(ha[0], ha[1]); g.lineTo(hb[0], hb[1]); g.closePath(); g.fill();
+    g.lineCap = 'butt';
+    // next buoy on the rim
+    if (d.course && d.course.state === 'running') {
+      const rb = wrap180(d.course.bearing - d.hdg);
+      const [bx, by] = P(rb, R * 0.86);
+      g.fillStyle = '#ffd25a'; g.beginPath(); g.arc(bx, by, Math.max(4, R * 0.07), 0, TAU); g.fill();
+      g.fillStyle = '#0a1418'; g.font = font(Math.max(7, R * 0.09), 700); g.fillText(String(d.course.index + 1), bx, by + 0.5);
+    }
+  }
+
   // analogue wind instrument
   _dial(d) {
+    if (this.hudMode === 'simple') return this._windSimple(d);
     const { g, w } = fitCanvas($('dial').querySelector('canvas'));
     const C = this.col, c = w / 2, R = w / 2 - 2;
     g.clearRect(0, 0, w, w);
@@ -503,10 +701,20 @@ export class UI {
       poly(this.chartData.shoal, night ? '#1d0806' : '#1f5770', night ? '#40140f' : '#3f86a3');
       poly(this.chartData.coast, night ? '#3a120d' : '#c9b47e', night ? '#6a231d' : '#8f7a48');
     }
+    // course buoys: the next one large and gold
+    if (d.course && d.course.state === 'running') {
+      d.course.marks.forEach((m, i) => {
+        if (i < d.course.index) return;
+        const [x, y] = S(m.x, m.z), cur = i === d.course.index;
+        g.fillStyle = cur ? '#ffd25a' : 'rgba(255,210,90,0.45)';
+        g.beginPath(); g.arc(x, y, cur ? 6 : 3.5, 0, TAU); g.fill();
+        if (cur) { g.fillStyle = '#0a1418'; g.font = font(9, 700); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), x, y + 0.5); g.textBaseline = 'alphabetic'; }
+      });
+    }
     // range ring
     g.strokeStyle = C.line; g.lineWidth = 1; g.setLineDash([3, 4]);
     g.beginPath(); g.arc(c, c, w / 4, 0, TAU); g.stroke(); g.setLineDash([]);
-    g.fillStyle = C.faint; g.font = font(9, 600); g.textAlign = 'left'; g.fillText(`${this.range / 2}`, c + w / 4 + 2, c - 3);
+    g.fillStyle = C.faint; g.font = font(9, 600); g.textAlign = 'left'; g.fillText(this.hudMode === 'simple' ? `${Math.round(this.range * NM / 20) * 10}` : `${this.range / 2}`, c + w / 4 + 2, c - 3);
     // track
     if (this.track.length > 1) {
       g.strokeStyle = night ? 'rgba(255,90,74,0.5)' : 'rgba(255,255,255,0.45)'; g.lineWidth = 1.2; g.setLineDash([2, 3]);

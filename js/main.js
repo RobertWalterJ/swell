@@ -13,6 +13,7 @@ import { BoatView } from './boat.js';
 import { Player } from './player.js';
 import { Laker, LAKER } from './laker.js';
 import { UI } from './ui.js';
+import { Course } from './course.js';
 import { Autopilot, wrap180, wrap360 } from './autopilot.js';
 import { SPECS } from './boatphys.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -24,7 +25,7 @@ const STORE = 'swell:settings';
 const DEFAULTS = {
   wind: 14, windFrom: 250, swell: 0.6, swellFrom: 220, swellPeriod: 10,
   rollHeight: 1.6, rollLength: 90, rollFrom: 235, rollSharp: 0.55,
-  floor: 0, clarity: 0.6, island: false, laker: true,
+  floor: 0, clarity: 0.6, island: true, laker: true,
   chop: 1.0, foam: 0.6, sunElev: 18, sunAz: 235, clouds: 0.45, boat: 'galleon',
 };
 const PRESETS = {
@@ -154,6 +155,11 @@ ui.progress(0.2, 'Rigging the ship');
 const model = S.boat === 'galleon' ? await loadShip() : null;
 const spec = model ? SPECS.galleon : SPECS.sloop;
 const phys = new BoatPhysics(ocean, spec);
+// Fast (default) gives the sails five times the forward drive: a reach in
+// 14 kn of wind makes 10 to 13 kn instead of 4. Realistic is plain physics.
+const applySpeed = () => { phys.drive = S.speed === 'real' ? 1 : 5; };
+applySpeed();
+ui.on('speed', () => { applySpeed(); ui.toast(S.speed === 'real' ? 'Realistic speed' : 'Fast sailing'); });
 const boat = new BoatView(phys, model);
 scene.add(boat.group);
 if (model) { controls.minDistance = 14; camera.position.set(-40, 13, 26); }
@@ -334,6 +340,32 @@ $('islandHere').addEventListener('click', () => {
   placeIsland();
   applyEnvironment(); save();
 });
+// The Island Run: six buoys around the island.
+const course = new Course(scene, ocean);
+const fmtT = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+function startRun() {
+  if (!S.island) { S.island = true; placeIsland(); applyEnvironment(); save(); }
+  course.layout(bathy, phys.pos[0], phys.pos[2], phys.telemetry.heading);
+  course.start(model ? 35 : 22);
+  ui.hideResult();
+  ui.toast('Island Run · sail to buoy 1');
+}
+course.onPass = (i, t) => { ui.toast(`Buoy ${i} done · ${fmtT(t)}`); ui.buzz([15, 40, 15]); };
+course.onFinish = (t) => {
+  const best = S.bestRun || Infinity, isBest = t < best;
+  if (isBest) { S.bestRun = t; save(); }
+  ui.finished(t, Math.min(t, best), isBest);
+  paintBest();
+};
+const paintBest = () => { $('bestT').textContent = S.bestRun ? `Your best: ${fmtT(S.bestRun)}.` : ''; };
+paintBest();
+ui.on('run', startRun);
+ui.on('free', () => { course.stop(); ui.hideResult(); ui.toast('Free sailing'); });
+ui.on('sails', () => {
+  const v = phys.sailPower > 0.75 ? 0.5 : phys.sailPower > 0.05 ? 0 : 1;
+  ui.input.sheet = v;
+  ui.toast(v === 1 ? 'Sails up' : v === 0 ? 'Sails down' : 'Half sail');
+});
 document.querySelectorAll('[data-boat]').forEach((b) => {
   b.classList.toggle('on', b.dataset.boat === (model ? 'galleon' : 'sloop'));
   b.addEventListener('click', () => { S.boat = b.dataset.boat; save(); location.reload(); });
@@ -405,10 +437,13 @@ ui.on('ap', (cmd) => {
   } else if (autopilot.mode !== 'stby') autopilot.adjust(+cmd);
 });
 
+let steering = false;
 function controlsStep(dt) {
   const k = (...n) => live() && n.some((x) => keys.has(x));
   const atHelm = player && player.mode === 'helm';
   const steerKey = atHelm && (k('a', 'arrowleft') || k('d', 'arrowright'));
+  const simpleTouch = touch && ui.hudMode === 'simple';
+  steering = atHelm && (steerKey || (simpleTouch && ui.input.steer !== 0) || ui.input.wheelHeld);
   // grabbing the wheel disengages the autopilot, as on a real yacht
   if (autopilot.mode !== 'stby' && atHelm && (steerKey || ui.input.grabbed)) {
     autopilot.engage('stby');
@@ -422,7 +457,8 @@ function controlsStep(dt) {
   else if (steerKey) {
     target = (k('d', 'arrowright') ? 1 : 0) - (k('a', 'arrowleft') ? 1 : 0);
     ui.input.wheel = phys.rudder;
-  } else target = touch ? ui.input.wheel : 0;
+  } else if (simpleTouch) target = ui.input.steer; // hold to turn, let go to centre
+  else target = touch ? ui.input.wheel : 0;
   phys.rudder += THREE.MathUtils.clamp(target - phys.rudder, -dt * 1.6, dt * 1.6);
   if (!atHelm) return;
   const up = k('w', 'arrowup'), down = k('s', 'arrowdown');
@@ -505,6 +541,7 @@ function stepWorld(dt) {
   skyU.uTime.value += dt;
 }
 
+const wpTmp = new THREE.Vector3();
 // Everything the instruments show, as plain numbers.
 function hudState() {
   const t = phys.telemetry, h = t.heading;
@@ -533,7 +570,21 @@ function hudState() {
     const r = Math.max(0, Math.hypot(bathy.cx - px, bathy.cz - pz) - bathy.R);
     island = { bearing: bearing(bathy.cx, bathy.cz), range: r };
   }
+  // the course, and where its next buoy is on screen
+  let cr = null, wp = null;
+  if (course.state !== 'idle') {
+    const m = course.next;
+    cr = { state: course.state, index: course.index, n: course.marks.length, t: course.t, marks: course.marks };
+    if (m) {
+      cr.dist = Math.max(0, Math.hypot(m.x - px, m.z - pz) - course.radius * 0.5);
+      cr.bearing = bearing(m.x, m.z);
+      cr.upwind = Math.abs(wrap180(cr.bearing - S.windFrom)) < 40;
+      const v = wpTmp.set(m.x, ocean.heightAt(m.x, m.z) + 10, m.z).project(camera);
+      wp = { sx: (v.x + 1) / 2 * innerWidth, sy: (1 - v.y) / 2 * innerHeight, behind: v.z > 1 };
+    }
+  }
   return {
+    course: cr, wp, steering,
     mode: player.mode, action: player.action(),
     status: player.mode === 'deck' ? 'On deck' : player.swimming ? 'Swimming' : 'Ashore',
     ap: { mode: autopilot.mode, target: autopilot.target(S.windFrom), twa: autopilot.twa },
@@ -562,6 +613,7 @@ ui.on('start', () => {
   prevTarget.set(phys.pos[0], Math.max(phys.pos[1] + 1.4, 0.8), phys.pos[2]);
   controls.target.copy(prevTarget);
   controls.update();
+  if (S.autoRun !== false) startRun();
 });
 
 function tick(now) {
@@ -586,6 +638,7 @@ function tick(now) {
   const delta = smooth.clone().sub(prevTarget);
   prevTarget.copy(smooth);
   laker.update(dt, camera.position, camera.getWorldDirection(new THREE.Vector3()));
+  course.update(ui.playing ? dt : 0, phys.pos[0], phys.pos[2], skyU.uTime.value);
   if (!ui.playing && !window.__camHold) titleCamera(dt);
   else if (!window.__camHold) { // tests can park the camera
     controls.target.copy(smooth);
@@ -628,4 +681,4 @@ ui.ready();
 requestAnimationFrame(tick);
 // Test hook: advance the world without drawing (for slow software renderers).
 const fastForward = (sec) => { for (let t = 0; t < sec; t += 1 / 60) { stepWorld(1 / 60); if ((t * 60 | 0) % 10 === 0) oceanTex.update(); } oceanTex.update(); prevTarget.set(phys.pos[0], phys.pos[1] + 1.4, phys.pos[2]); };
-window.__swell = { ocean, phys, camera, controls, S, sim, fastForward, bathy, caustics, placeIsland, islandProps, boat, THREE, player, laker, ui, autopilot };
+window.__swell = { ocean, phys, camera, controls, S, sim, fastForward, bathy, caustics, placeIsland, islandProps, boat, THREE, player, laker, ui, autopilot, course, startRun };

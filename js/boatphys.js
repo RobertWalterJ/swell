@@ -161,6 +161,9 @@ export class BoatPhysics {
     // Controls and rig
     this.rudder = 0;          // -1..1 (positive turns to starboard)
     this.sailPower = 1;       // 0..1 sheet / reef
+    // Game drive: extra push along the bow, applied at the centre of mass so
+    // it adds speed without adding heel or weather helm. 1 is real physics.
+    this.drive = 1;
     this.sailArea = spec.sailArea;
     this.ceLocal = [spec.ce[0] - cbx, spec.ce[1] - this.comY, 0];
     this.rudderLocal = [spec.rudder.x - cbx, spec.rudder.y - this.comY, 0];
@@ -307,6 +310,8 @@ export class BoatPhysics {
       const ry = R[3] * ce[0] + R[4] * ce[1] + R[5] * ce[2];
       const rz = R[6] * ce[0] + R[7] * ce[1] + R[8] * ce[2];
       F[0] += sx; F[2] += sz;
+      const fp = sx * fx + sz * fz;
+      if (fp > 0 && this.drive !== 1) { F[0] += (this.drive - 1) * fp * fx; F[2] += (this.drive - 1) * fp * fz; }
       T[0] += ry * sz; T[1] += rz * sx - rx * sz; T[2] += -ry * sx;
       boom = side * Math.min(awa * 0.5, 1.4) * (0.6 + 0.4 * this.sailPower);
     }

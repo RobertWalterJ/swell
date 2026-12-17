@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#071016">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Swell</title>
-<meta name="claude:search" content="A 3D sailing game in the browser on a simulated ocean. Wind waves, swell and whitecaps come from a wave spectrum, and the ship floats, heels and rolls on the same water. The helm is a facsimile of real yacht kit: a wind instrument with close-hauled sectors, a chartplotter with AIS, a depth sounder and an autopilot keypad. Walk the deck, swim ashore to an island with surf, and watch a Great Lakes freighter steam past. Works on phones with a wheel, mainsheet lever and joystick.">
+<meta name="claude:search" content="A 3D sailing game in the browser on a simulated ocean. Captain a wind-powered ship around a buoy course and an island. Wind waves, swell and whitecaps come from a wave spectrum, and the ship floats, heels and rolls on the same water. The helm is a facsimile of real yacht kit: a wind instrument with close-hauled sectors, a chartplotter with AIS, a depth sounder and an autopilot keypad. Walk the deck, swim ashore to an island with surf, and watch a Great Lakes freighter steam past. Works on phones with a wheel, mainsheet lever and joystick.">
 <style>
   @font-face { font-family: Plex; src: url(assets/fonts/IBMPlexSansCondensed-400.woff2) format('woff2'); font-weight: 400; font-display: swap; }
   @font-face { font-family: Plex; src: url(assets/fonts/IBMPlexSansCondensed-500.woff2) format('woff2'); font-weight: 500; font-display: swap; }
@@ -19,7 +19,7 @@
     /* instrument glass and type */
     --glass: rgba(5, 11, 15, 0.78); --glass-hi: rgba(10, 20, 26, 0.92); --line: rgba(236, 242, 240, 0.14); --line-hi: rgba(236, 242, 240, 0.28);
     --ink: #eef2ef; --dim: #9fb0b2; --faint: #66777b;
-    --port: #e5484d; --stbd: #3dd68c; --amber: #ffb224; --tw: #5ec8ff; --ap: #ffb224;
+    --port: #e5484d; --stbd: #3dd68c; --amber: #ffb224; --tw: #5ec8ff; --ap: #ffb224; --gold: #ffd25a;
     --sheet: #0a1317; --sheet-card: #101c21;
     --safe-t: env(safe-area-inset-top, 0px); --safe-r: env(safe-area-inset-right, 0px); --safe-b: env(safe-area-inset-bottom, 0px); --safe-l: env(safe-area-inset-left, 0px);
     --m: 18px;
@@ -151,6 +151,9 @@
   #load .cap { color: #b7c3c2; }
   #title .ctl { margin-top: 34px; display: flex; gap: 22px; flex-wrap: wrap; color: #b7c3c2; font-size: 14px; }
   #title .ctl kbd { margin-right: 4px; }
+  #title .how { margin: 0 0 28px 4px; padding: 0; list-style: none; display: grid; gap: 8px; max-width: 620px; color: #d6dddc; font-size: clamp(14px, 1.6vw, 17px); line-height: 1.4; }
+  #title .how b { color: #f3f1ea; }
+  @media (max-height: 520px) { #title .how { gap: 4px; margin-bottom: 16px; font-size: 13px; } #title h1 { font-size: 64px; } #title .tag { margin-bottom: 12px; } #title .ctl { margin-top: 14px; } }
 
   /* --- logbook ----------------------------------------------------------- */
   #log { position: fixed; top: 0; right: 0; bottom: 0; width: min(420px, 100%); background: var(--sheet); border-left: 1px solid var(--line); color: #eef2ef; display: flex; flex-direction: column; transform: translateX(105%); transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); z-index: 8; padding-top: var(--safe-t); padding-right: var(--safe-r); }
@@ -182,6 +185,7 @@
   input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #f3f1ea; border: 0; }
   .seg { display: flex; gap: 6px; margin: 8px 0; }
   .seg .card { flex: 1; min-height: 46px; text-align: center; padding: 12px 6px; }
+  .note { margin: 4px 0 10px; font-size: 14px; line-height: 1.45; color: #aebcbd; }
   .help p { margin: 0 0 10px; font-size: 15px; line-height: 1.5; color: #d6dddc; }
   .help table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 6px 0 14px; }
   .help td { padding: 7px 0; border-bottom: 1px solid rgba(236, 242, 240, 0.08); vertical-align: top; color: #d6dddc; }
@@ -189,6 +193,52 @@
   .help .credits { font-size: 13px; color: #8a9a9c; }
   #scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); opacity: 0; pointer-events: none; transition: opacity 0.25s; z-index: 7; }
   body.log-open #scrim { opacity: 1; pointer-events: auto; }
+
+  /* --- simple HUD (default) and the course ---------------------------- */
+  body.simple .pro-only { display: none !important; }
+  body:not(.simple) .simple-only { display: none !important; }
+  #obj { top: calc(var(--safe-t) + 70px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 6px 14px; border-radius: 14px; font-size: 14px; font-weight: 600; letter-spacing: 0.04em; white-space: nowrap; transition: opacity 0.3s; }
+  #obj b { color: var(--gold); font-size: 17px; }
+  #obj .sep { width: 1px; height: 18px; background: var(--line-hi); }
+  #obj:empty, #obj.off { opacity: 0; }
+  #wp { left: 0; top: 0; display: grid; justify-items: center; gap: 3px; transform: translate(-50%, -100%); transition: opacity 0.2s; will-change: transform; }
+  #wp .tag { background: rgba(8, 12, 14, 0.72); border: 1.5px solid var(--gold); color: var(--gold); border-radius: 10px; padding: 3px 9px; font-size: 13px; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; }
+  #wp .pt { width: 0; height: 0; border: 7px solid transparent; border-top-color: var(--gold); border-bottom: 0; }
+  #wp .ar { display: none; width: 0; height: 0; border: 9px solid transparent; border-left: 14px solid var(--gold); border-right: 0; }
+  #wp.edge { transform: translate(-50%, -50%); }
+  #wp.edge .pt { display: none; }
+  #wp.edge .ar { display: block; }
+  #wp.off { opacity: 0; }
+  #sailm { left: 50%; bottom: calc(var(--safe-b) + var(--m) + 14px); transform: translateX(-50%); width: 250px; padding: 10px 16px 10px; display: grid; gap: 6px; }
+  #sailm .spd { display: flex; align-items: baseline; gap: 6px; justify-content: center; }
+  #sailm .spd span { font-size: 40px; font-weight: 600; line-height: 1; }
+  #sailm .spd small { font-size: 13px; color: var(--dim); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+  #sailm .sbar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+  #sailm .sbar i { display: block; height: 100%; width: 0; border-radius: 4px; background: var(--stbd); transition: width 0.3s, background 0.3s; }
+  #smTxt { text-align: center; font-size: 12px; letter-spacing: 0.08em; color: var(--ink); }
+  #coach { left: 50%; bottom: calc(var(--safe-b) + var(--m) + 132px); transform: translate(-50%, 8px); width: min(440px, calc(100% - 32px)); padding: 12px 16px 12px 18px; border-left: 3px solid var(--gold); font-size: 15px; line-height: 1.4; opacity: 0; transition: opacity 0.3s, transform 0.3s; }
+  #coach.show { opacity: 1; transform: translate(-50%, 0); }
+  body:not(.simple):not(.touch) #coach { bottom: calc(var(--safe-b) + var(--m) + 214px); }
+  #coach b { color: var(--gold); }
+  #result { left: 50%; top: 42%; transform: translate(-50%, -50%) scale(0.96); width: min(360px, calc(100% - 32px)); padding: 22px 22px 18px; text-align: center; opacity: 0; transition: opacity 0.3s, transform 0.3s; pointer-events: none; }
+  #result.show { opacity: 1; transform: translate(-50%, -50%); pointer-events: auto; }
+  #result h3 { margin: 0 0 4px; font: 600 28px Fraunces, Georgia, serif; }
+  #result .t { font-size: 44px; font-weight: 600; margin: 6px 0 2px; }
+  #result .row { display: flex; gap: 8px; margin-top: 16px; }
+  #result button { flex: 1; height: 48px; border-radius: 12px; border: 1px solid var(--line-hi); background: rgba(255, 255, 255, 0.06); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; font-size: 13px; cursor: pointer; pointer-events: auto; }
+  #result button.pri { background: #f3f1ea; color: #0a1418; border: 0; }
+  .steer { width: 96px !important; height: 96px !important; bottom: calc(var(--safe-b) + 18px); }
+  .steer svg { width: 34px; height: 34px; fill: var(--ink); }
+  #steerL { left: calc(var(--safe-l) + 18px); }
+  #steerR { right: calc(var(--safe-r) + 18px); }
+  #sailT { right: calc(var(--safe-r) + 34px); bottom: calc(var(--safe-b) + 128px); width: 64px; height: 64px; font-size: 10px; line-height: 1.15; text-align: center; }
+  #sailT b { display: block; font-size: 13px; color: var(--gold); }
+  body.touch.simple:not(.foot) #actT { left: calc(var(--safe-l) + 34px); right: auto; bottom: calc(var(--safe-b) + 128px); width: 64px; height: 64px; font-size: 11px; }
+  body.touch #sailm { bottom: calc(var(--safe-b) + 18px); width: min(250px, calc(100% - 260px - var(--safe-l) - var(--safe-r))); padding: 8px 12px; }
+  body.touch #sailm .spd span { font-size: 32px; }
+  body.touch #coach { bottom: calc(var(--safe-b) + 130px); width: min(420px, calc(100% - 200px)); font-size: 14px; }
+  body.touch #obj { top: calc(var(--safe-t) + 56px); font-size: 12px; padding: 4px 12px; }
+  body.touch #obj b { font-size: 15px; }
 
   /* --- layouts ----------------------------------------------------------- */
   /* touch, landscape */
@@ -233,6 +283,12 @@
     body.touch #toast { top: calc(var(--safe-t) + 320px); }
     body.touch #status { max-width: 60%; }
     body.touch #actT { right: calc(var(--safe-r) + 104px); bottom: calc(var(--safe-b) + 24px); }
+    body.touch #obj { top: calc(var(--safe-t) + 104px); }
+    body.touch.simple #dial, body.touch.simple #chart { top: calc(var(--safe-t) + 146px); }
+    body.touch #coach { bottom: calc(var(--safe-b) + 210px); width: calc(100% - 28px); }
+    body.touch #sailm { width: calc(100% - 248px - var(--safe-l) - var(--safe-r)); min-width: 132px; }
+    body.touch #sailm .spd span { font-size: 28px; }
+    body.touch #smTxt { font-size: 10px; letter-spacing: 0.04em; }
     #log { top: auto; width: 100%; height: 82dvh; border-left: 0; border-top: 1px solid var(--line); border-radius: 20px 20px 0 0; transform: translateY(105%); padding-right: 0; padding-top: 0; }
     #log::before { content: ''; display: block; width: 44px; height: 5px; border-radius: 3px; background: rgba(236, 242, 240, 0.25); margin: 8px auto 0; }
   }
@@ -252,17 +308,17 @@
   <div id="edge"></div>
   <div id="tape" class="inst"><canvas></canvas></div>
   <div id="status">
-    <div class="chip" id="mode"><i></i><span>At the helm</span></div>
+    <div class="chip" id="mode"><i></i><span>At the wheel</span></div>
     <div id="alarms" style="display:grid;gap:6px;justify-items:start"></div>
   </div>
   <div id="tools">
     <button class="ib" id="chartBtn" aria-label="Chart (M)" title="Chart (M)"><svg viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg></button>
-    <button class="ib" id="hudBtn" aria-label="Hide HUD (H)" title="Hide HUD (H)"><svg viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="3.2"/></svg></button>
-    <button class="ib" id="logBtn" aria-label="Logbook (Esc)" title="Logbook (Esc)"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <button class="ib" id="hudBtn" aria-label="Switch screen (H)" title="Switch screen: Simple, Instruments, hidden (H)"><svg viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="3.2"/></svg></button>
+    <button class="ib" id="logBtn" aria-label="Menu (Esc)" title="Menu (Esc)"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
   </div>
   <div id="dial" class="inst dimfoot"><canvas></canvas><div id="pos"></div></div>
-  <div id="chart" class="inst dimfoot"><canvas></canvas><div class="cap"><span id="chRange">0.25 nm</span><span>Course up</span></div></div>
-  <div id="data" class="inst dimfoot">
+  <div id="chart" class="inst dimfoot"><canvas></canvas><div class="cap"><span id="chRange">0.25 nm</span><span id="chMode">Course up</span></div></div>
+  <div id="data" class="inst dimfoot pro-only">
     <div><div class="cap">BSP</div><div class="v num" id="dBsp">0.0<small>kn</small></div></div>
     <div id="dDepthC"><div class="cap">Depth</div><div class="v num" id="dDepth">-</div></div>
     <div class="opt"><div class="cap">Hdg</div><div class="v num" id="dHdg">000°</div></div>
@@ -271,7 +327,7 @@
     <div class="opt"><div class="cap">Sea</div><div class="v num" id="dSea">0.0<small>m</small></div></div>
     <div class="opt desk-only"><div class="cap">Rudder</div><div id="rud"><i id="rudM"></i></div><div class="cap" style="margin-top:8px">Sheet</div><div id="sheetM"></div></div>
   </div>
-  <div id="ap" class="inst helm-only">
+  <div id="ap" class="inst helm-only pro-only">
     <button class="k" data-ap="stby">STBY</button>
     <button class="k" data-ap="auto">AUTO</button>
     <button class="k" data-ap="wind">WIND</button>
@@ -280,73 +336,60 @@
     <button class="k step" data-ap="1">+1</button>
     <button class="k step" data-ap="10">+10</button>
   </div>
+  <div id="obj" class="inst off"></div>
+  <div id="wp" class="off"><div class="tag"></div><div class="pt"></div><div class="ar"></div></div>
+  <div id="sailm" class="inst simple-only helm-only">
+    <div class="spd"><span id="smSpd" class="num">0.0</span><small>knots</small></div>
+    <div class="sbar"><i id="smFill"></i></div>
+    <div id="smTxt" class="cap">Sails full</div>
+  </div>
+  <div id="coach" class="inst"></div>
+  <div id="result" class="inst"><div class="cap">Island Run</div><h3>Finished</h3><div class="t num" id="resT">0:00</div><div class="cap" id="resB"></div><div class="row"><button id="resFree">Free sail</button><button class="pri" id="resAgain">Sail again</button></div></div>
   <div id="prompt" class="inst"><kbd class="desk-only">E</kbd><span></span></div>
   <div id="toast" class="inst"></div>
   <div id="hints" class="desk-only"></div>
 
-  <div id="wheel" class="touch-only helm-only"><canvas></canvas></div>
-  <div id="lever" class="inst touch-only helm-only"><div class="cap">Main</div><div class="track"><div class="fill"></div></div><div class="knob"></div><div class="lv num">50%</div></div>
+  <div id="wheel" class="touch-only helm-only pro-only"><canvas></canvas></div>
+  <div id="lever" class="inst touch-only helm-only pro-only"><div class="cap">Main</div><div class="track"><div class="fill"></div></div><div class="knob"></div><div class="lv num">50%</div></div>
   <div id="stickZone" class="touch-only foot-only"><div id="stick"><i></i></div></div>
   <div id="stickHint" class="touch-only foot-only">Drag to walk</div>
+  <button class="big touch-only simple-only helm-only steer" id="steerL" aria-label="Steer left"><svg viewBox="0 0 24 24"><path d="M15 4 6 12l9 8z"/></svg></button>
+  <button class="big touch-only simple-only helm-only steer" id="steerR" aria-label="Steer right"><svg viewBox="0 0 24 24"><path d="M9 4l9 8-9 8z"/></svg></button>
+  <button class="big touch-only simple-only helm-only" id="sailT">Sails<b>Full</b></button>
   <button class="big touch-only" id="actT">Helm</button>
   <button class="big touch-only foot-only" id="jumpT">Jump</button>
 </div>
 
 <div id="title">
   <h1>Swell</h1>
-  <div class="tag">Take the helm of a living sea.</div>
+  <div class="tag">Captain a sailing ship on a living sea.</div>
+  <ul class="how">
+    <li><b>The wind is your engine.</b> Steer, and the sails fill on their own. Point straight into the wind and you stop.</li>
+    <li><b>Race the Island Run.</b> Six buoys around the island. Follow the gold light.</li>
+    <li><b>Change the weather</b> any time from the menu, from glassy calm to a storm.</li>
+  </ul>
   <div class="row">
     <button id="go" disabled>Set sail</button>
     <div id="load"><div class="bar"><i></i></div><div class="cap" id="loadT">Raising the sea</div></div>
   </div>
-  <div class="ctl desk-only"><span><kbd>A</kbd><kbd>D</kbd> steer</span><span><kbd>W</kbd><kbd>S</kbd> mainsheet</span><span><kbd>P</kbd> autopilot</span><span><kbd>E</kbd> leave the helm</span><span><kbd>Esc</kbd> logbook</span></div>
-  <div class="ctl touch-only">Wheel bottom left, mainsheet bottom right. Turn the phone sideways for the widest view.</div>
+  <div class="ctl desk-only"><span><kbd>A</kbd><kbd>D</kbd> steer</span><span><kbd>W</kbd><kbd>S</kbd> sails up and down</span><span><kbd>E</kbd> leave the wheel</span><span><kbd>Esc</kbd> menu</span></div>
+  <div class="ctl touch-only">Steer with the arrows at the bottom corners. Turn the phone sideways for the widest view.</div>
 </div>
 
 <div id="scrim"></div>
-<aside id="log" aria-label="Logbook">
-  <header><h2>Logbook<small>Sea, sky and ship</small></h2><button class="ib" id="logClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+<aside id="log" aria-label="Menu">
+  <header><h2>Menu<small>Your voyage, the weather, settings</small></h2><button class="ib" id="logClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
   <nav id="tabs">
-    <button data-tab="sea" class="on">Sea</button><button data-tab="sky">Wind &amp; sky</button><button data-tab="world">World</button><button data-tab="settings">Settings</button><button data-tab="help">Help</button>
+    <button data-tab="play" class="on">Play</button><button data-tab="weather">Weather</button><button data-tab="sea">Waves</button><button data-tab="settings">Settings</button><button data-tab="help">How to play</button>
   </nav>
   <div id="pages">
-    <section class="page on" data-page="sea">
-      <h3>Conditions</h3>
+    <section class="page on" data-page="play">
+      <h3>Island Run</h3>
+      <p class="note">Sail through the six buoys around the island, in order. The next one has a gold light. <span id="bestT"></span></p>
       <div class="cards">
-        <button class="card" data-preset="calm"><b>Calm</b><span>5 kn · glassy swell</span></button>
-        <button class="card" data-preset="breezy"><b>Breezy</b><span>14 kn · good sailing</span></button>
-        <button class="card" data-preset="fresh"><b>Fresh</b><span>22 kn · whitecaps</span></button>
-        <button class="card" data-preset="gale"><b>Gale</b><span>34 kn · big seas</span></button>
-        <button class="card" data-preset="storm"><b>Storm</b><span>42 kn · towering swell</span></button>
-        <button class="card" data-preset="shallows"><b>Shallows</b><span>7 m · gin clear</span></button>
-        <button class="card" data-preset="island"><b>Island</b><span>Surf on the reef</span></button>
+        <button class="card" id="runBtn"><b>Start the run</b><span>From where you are</span></button>
+        <button class="card" id="freeBtn"><b>Free sail</b><span>No buoys, just the sea</span></button>
       </div>
-      <h3>Swell</h3>
-      <label class="sl">Height <output id="swellV"></output><input id="swell" type="range" min="0" max="4" step="0.1"></label>
-      <label class="sl">From <output id="swellFromV"></output><input id="swellFrom" type="range" min="0" max="359" step="1"></label>
-      <label class="sl">Period <output id="swellPeriodV"></output><input id="swellPeriod" type="range" min="5" max="18" step="1"></label>
-      <h3>Rolling waves</h3>
-      <label class="sl">Height <output id="rollHeightV"></output><input id="rollHeight" type="range" min="0" max="12" step="0.1"></label>
-      <label class="sl">Length <output id="rollLengthV"></output><input id="rollLength" type="range" min="40" max="260" step="5"></label>
-      <label class="sl">From <output id="rollFromV"></output><input id="rollFrom" type="range" min="0" max="359" step="1"></label>
-      <label class="sl">Sharpness <output id="rollSharpV"></output><input id="rollSharp" type="range" min="0" max="0.95" step="0.05"></label>
-      <h3>Surface</h3>
-      <label class="sl">Choppiness <output id="chopV"></output><input id="chop" type="range" min="0" max="1.6" step="0.05"></label>
-      <label class="sl">Whitecaps <output id="foamV"></output><input id="foam" type="range" min="0" max="1" step="0.05"></label>
-      <h3>Water</h3>
-      <label class="sl">Clarity <output id="clarityV"></output><input id="clarity" type="range" min="0" max="1" step="0.05"></label>
-      <label class="sl">Sea floor <output id="floorV"></output><input id="floor" type="range" min="0" max="40" step="1"></label>
-    </section>
-    <section class="page" data-page="sky">
-      <h3>Wind</h3>
-      <label class="sl">Speed <output id="windV"></output><input id="wind" type="range" min="0" max="45" step="1"></label>
-      <label class="sl">From <output id="windFromV"></output><input id="windFrom" type="range" min="0" max="359" step="1"></label>
-      <h3>Sky</h3>
-      <label class="sl">Sun height <output id="sunElevV"></output><input id="sunElev" type="range" min="-8" max="70" step="1"></label>
-      <label class="sl">Sun bearing <output id="sunAzV"></output><input id="sunAz" type="range" min="0" max="359" step="1"></label>
-      <label class="sl">Cloud <output id="cloudsV"></output><input id="clouds" type="range" min="0" max="1" step="0.05"></label>
-    </section>
-    <section class="page" data-page="world">
       <h3>Ship</h3>
       <div class="cards">
         <button class="card" data-boat="galleon"><b>Pirate ship</b><span>Square rig · 20 m</span></button>
@@ -363,7 +406,51 @@
         <button class="card" id="lakerHere"><b>Send her past</b><span>Across your bow</span></button>
       </div>
     </section>
+    <section class="page" data-page="weather">
+      <p class="note">Weather sets the wind and the sea around you. It doesn't steer your ship: you do that at the wheel.</p>
+      <h3>Conditions</h3>
+      <div class="cards">
+        <button class="card" data-preset="calm"><b>Calm</b><span>5 kn · glassy swell</span></button>
+        <button class="card" data-preset="breezy"><b>Breezy</b><span>14 kn · good sailing</span></button>
+        <button class="card" data-preset="fresh"><b>Fresh</b><span>22 kn · whitecaps</span></button>
+        <button class="card" data-preset="gale"><b>Gale</b><span>34 kn · big seas</span></button>
+        <button class="card" data-preset="storm"><b>Storm</b><span>42 kn · towering swell</span></button>
+        <button class="card" data-preset="shallows"><b>Shallows</b><span>7 m · gin clear</span></button>
+        <button class="card" data-preset="island"><b>Island</b><span>Surf on the reef</span></button>
+      </div>
+      <h3>Wind</h3>
+      <label class="sl">Speed <output id="windV"></output><input id="wind" type="range" min="0" max="45" step="1"></label>
+      <label class="sl">From <output id="windFromV"></output><input id="windFrom" type="range" min="0" max="359" step="1"></label>
+      <h3>Sky</h3>
+      <label class="sl">Sun height <output id="sunElevV"></output><input id="sunElev" type="range" min="-8" max="70" step="1"></label>
+      <label class="sl">Sun bearing <output id="sunAzV"></output><input id="sunAz" type="range" min="0" max="359" step="1"></label>
+      <label class="sl">Cloud <output id="cloudsV"></output><input id="clouds" type="range" min="0" max="1" step="0.05"></label>
+    </section>
+    <section class="page" data-page="sea">
+      <p class="note">Fine control of the waves. The Weather presets set all of these for you.</p>
+      <h3>Swell</h3>
+      <label class="sl">Height <output id="swellV"></output><input id="swell" type="range" min="0" max="4" step="0.1"></label>
+      <label class="sl">From <output id="swellFromV"></output><input id="swellFrom" type="range" min="0" max="359" step="1"></label>
+      <label class="sl">Period <output id="swellPeriodV"></output><input id="swellPeriod" type="range" min="5" max="18" step="1"></label>
+      <h3>Rolling waves</h3>
+      <label class="sl">Height <output id="rollHeightV"></output><input id="rollHeight" type="range" min="0" max="12" step="0.1"></label>
+      <label class="sl">Length <output id="rollLengthV"></output><input id="rollLength" type="range" min="40" max="260" step="5"></label>
+      <label class="sl">From <output id="rollFromV"></output><input id="rollFrom" type="range" min="0" max="359" step="1"></label>
+      <label class="sl">Sharpness <output id="rollSharpV"></output><input id="rollSharp" type="range" min="0" max="0.95" step="0.05"></label>
+      <h3>Surface</h3>
+      <label class="sl">Choppiness <output id="chopV"></output><input id="chop" type="range" min="0" max="1.6" step="0.05"></label>
+      <label class="sl">Whitecaps <output id="foamV"></output><input id="foam" type="range" min="0" max="1" step="0.05"></label>
+      <h3>Water</h3>
+      <label class="sl">Clarity <output id="clarityV"></output><input id="clarity" type="range" min="0" max="1" step="0.05"></label>
+      <label class="sl">Sea floor <output id="floorV"></output><input id="floor" type="range" min="0" max="40" step="1"></label>
+    </section>
     <section class="page" data-page="settings">
+      <h3>Screen</h3>
+      <div class="seg" id="hudSeg"><button class="card" data-hud="simple">Simple</button><button class="card" data-hud="pro">Instruments</button></div>
+      <p class="note">Simple shows your speed, the wind and where to go. Instruments shows real yacht electronics: wind dial, chartplotter, depth and an autopilot.</p>
+      <h3>Ship speed</h3>
+      <div class="seg" id="spdSeg"><button class="card" data-spd="arcade">Fast</button><button class="card" data-spd="real">Realistic</button></div>
+      <p class="note">Fast gives the sails extra drive, about three times real speed. Realistic is true to the physics: a heavy ship makes 3 to 5 knots.</p>
       <h3>Graphics</h3>
       <div class="seg" id="qSeg"><button class="card" data-q="auto">Auto</button><button class="card" data-q="high">High</button><button class="card" data-q="phone">Phone</button></div>
       <p class="cap" style="text-transform:none;letter-spacing:0.02em;font-size:13px;font-weight:500;line-height:1.4">Phone quality lowers the render scale and the ocean detail so the sea keeps up on a mobile. Changing it reloads the page.</p>
@@ -374,23 +461,25 @@
       </div>
     </section>
     <section class="page help" data-page="help">
-      <h3>At the helm</h3>
+      <h3>The idea</h3>
+      <p>You captain a sailing ship. There is no engine: the wind pushes the sails, and you steer. The sails trim themselves, so steering is all you need to do.</p>
+      <p>The one rule: <b>you can't sail straight into the wind.</b> Within about 30 degrees of it the sails flap and the ship stops. To reach a buoy upwind, zig-zag: sail about 50 degrees off the wind one way, then turn through it and sail 50 degrees off the other way. Sailors call the turn a tack.</p>
+      <p>The wind widget shows where the wind comes from (blue arrow) and the no-go zone in red. The bar under your speed shows how well the sails are filling.</p>
+      <h3>At the wheel</h3>
       <table>
-        <tr><td>Steer</td><td><kbd>A</kbd> <kbd>D</kbd> · on touch, turn the wheel. It holds its angle; double-tap to centre.</td></tr>
-        <tr><td>Mainsheet</td><td><kbd>W</kbd> trim in, <kbd>S</kbd> ease · on touch, the lever</td></tr>
-        <tr><td>Autopilot</td><td><kbd>P</kbd> Auto/Standby, <kbd>O</kbd> Wind, <kbd>[</kbd> <kbd>]</kbd> one degree, with <kbd>Shift</kbd> ten. Grab the wheel to disengage.</td></tr>
-        <tr><td>Leave the helm</td><td><kbd>E</kbd></td></tr>
+        <tr><td>Steer</td><td><kbd>A</kbd> <kbd>D</kbd> or the arrow keys · on touch, hold the arrows in the bottom corners</td></tr>
+        <tr><td>Sails up and down</td><td><kbd>W</kbd> raise, <kbd>S</kbd> lower · on touch, the Sails button. Lower them to slow down or stop.</td></tr>
+        <tr><td>Leave the wheel</td><td><kbd>E</kbd> or Let go. Walk the deck, jump in and swim ashore.</td></tr>
+        <tr><td>Camera</td><td>Drag to look around, scroll or pinch to zoom</td></tr>
       </table>
       <h3>On foot</h3>
       <table>
         <tr><td>Walk, run, jump</td><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, <kbd>Shift</kbd>, <kbd>Space</kbd> · on touch, drag on the left (to the edge to run) and Jump</td></tr>
-        <tr><td>Take the helm, climb aboard</td><td><kbd>E</kbd> or the action button</td></tr>
+        <tr><td>Take the wheel, climb aboard</td><td><kbd>E</kbd> or the action button</td></tr>
       </table>
-      <h3>Instruments</h3>
-      <p><b>Wind dial:</b> the needle is the apparent wind. Red is the port close-hauled sector, green starboard; inside 30° you are in irons. The blue mark is the true wind.</p>
-      <p><b>Chart:</b> course up, your track behind you, the island with its shoal water, and AIS targets with their closest point of approach.</p>
-      <p><b>Alarms:</b> SHALLOW under 2 m beneath the keel, AGROUND, IN IRONS, and AIS when a ship will pass within 0.15 nm.</p>
-      <p><b>Camera:</b> drag to orbit, scroll or pinch to zoom. <kbd>M</kbd> chart, <kbd>H</kbd> hide the HUD for screenshots.</p>
+      <h3>Instruments screen</h3>
+      <p>Switch to Instruments in Settings for real yacht kit. The <b>wind dial</b> needle is the apparent wind; red and green mark the close-hauled sectors. The <b>chart</b> is course up, with AIS ship targets and their closest approach. The <b>autopilot</b>: <kbd>P</kbd> holds a heading, <kbd>O</kbd> holds an angle to the wind, <kbd>[</kbd> <kbd>]</kbd> adjust by one degree (ten with <kbd>Shift</kbd>). On touch you get a wheel and a mainsheet lever.</p>
+      <p><kbd>M</kbd> map on or off, <kbd>H</kbd> switch screens or hide them all for screenshots.</p>
       <h3>Credits</h3>
       <p class="credits">Ship, palms and rocks: Pirate Kit by Kenney (kenney.nl), CC0. Character: RobotExpressive by Quaternius, CC0. Caustics traced the way Evan Wallace's WebGL Water does it. Type: Fraunces and IBM Plex Sans Condensed, SIL Open Font License. The sea is a JONSWAP spectrum and a swell summed with FFTs, with rolling Gerstner waves on top.</p>
     </section>

@@ -2,6 +2,18 @@
 
 Written 2026-12-17. The approach is borrowed from AeroSim: there, the screen is a facsimile of the real drone kit (the DJI-style OSD: mode, GPS, battery, pitch ladder, data bar, radar) and the touch controls mirror the real transmitter. Swell does the same for a sailing yacht. Everything on screen is something a real skipper has at the helm, drawn the way marine electronics draw it, and every control works the way the real one does.
 
+## 0. Simple screen first (after the first playtest)
+
+The first playtest on a phone said the interface made little sense and the ship was too slow, and asked the right questions: do these controls change the waves or the boat, is it sailing or powered, what is this world, what should I expect? A facsimile of yacht kit only helps someone who already sails. So the default is now a **Simple** screen, and the yacht kit below became the **Instruments** screen, one press of H (or Settings) away.
+
+- **Say what the game is.** The title states it in three lines: the wind is your engine, race the Island Run, change the weather from the menu.
+- **One goal.** The Island Run: six buoys, a gold light on the next, a marker on screen (pinned to the edge with an arrow when it is behind), a timer and a best time.
+- **One rule taught.** You can't sail into the wind. The wind widget shows the ship from above, the wind as a big blue arrow and a red NO GO wedge ahead of the bow. A bar under the speed shows how well the sails are filling, in colour and plain words ("Into the wind · turn away", "Wind on the side · good").
+- **Fewer controls.** The sails trim themselves; on touch you hold an arrow in each bottom corner to turn (the rudder centres when you let go), and a Sails button steps Full, Half, Down. The wheel and lever stay on the Instruments screen.
+- **Coach, not manual.** The first time: how to steer and that there is no engine, then follow the gold light. Later, only when needed: in irons for a few seconds, or a buoy that lies upwind (zig-zag). Each tip at most once every 40 s.
+- **The menu splits the world from the ship.** Play (the run, ship, island, laker), Weather (with a line saying it does not steer the ship), Waves, Settings, How to play.
+- **Speed.** Fast by default: five times the sails' forward drive, applied at the centre of mass so it adds no heel. 10 to 13 knots on a reach.
+
 ## 1. Translation: AeroSim to a sailing yacht
 
 | AeroSim (drone) | What it tells the pilot | Swell (yacht) | Real-world model |

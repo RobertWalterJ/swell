@@ -18,20 +18,40 @@ python -m http.server 8811
 then open <http://localhost:8811>. There is no build step and nothing to install;
 three.js is vendored in `vendor/` so it works offline.
 
+## Playing
+
+You captain a sailing ship. There is no engine: the wind pushes the sails and
+you steer; the sails trim themselves. Point within about 30 degrees of the wind
+and the ship stops, so to reach somewhere upwind you zig-zag (tack).
+
+Setting sail starts the **Island Run**: six buoys around the island, in order,
+timed, with your best time kept. The next buoy carries a gold light and a
+marker on screen; the menu has Free sail for no buoys.
+
+Two screens. **Simple** (the default) shows speed, a bar for how well the sails
+are filling, a wind widget with the no-go zone, the map and where to go, with
+short coaching tips the first time. **Instruments** is a facsimile of real
+yacht kit (spec: `docs/HUD-SPEC.md`). `H` switches between them.
+
+Ship speed is **Fast** by default: the sails get five times their forward drive
+(applied at the centre of mass, so heel is unchanged), so a reach in 14 knots
+of wind makes 10 to 13 knots. **Realistic** is the plain physics, 3 to 5 knots
+for the heavy ship.
+
 ## Controls
 
-The helm is a facsimile of a real yacht's kit (spec: `docs/HUD-SPEC.md`).
+| Action | Keyboard | Touch, Simple | Touch, Instruments |
+|---|---|---|---|
+| Steer | `A` / `D` (centres when released) | Hold the arrows in the bottom corners | The wheel: holds its angle, double-tap to centre |
+| Sails | `W` raise, `S` lower | The Sails button: Full, Half, Down | The mainsheet lever |
+| Autopilot | `P` Auto/Standby, `O` Wind, `[` `]` one degree, `Shift` for ten | | The keypad. Grabbing the wheel disengages it |
+| Leave or take the wheel, climb aboard | `E` | The action button | The action button |
+| Walk, run, jump | `W A S D`, `Shift`, `Space` | Drag on the left (to the edge to run), Jump | same |
+| Map zoom, map, screens, menu | click the map, `M`, `H`, `Esc` | tap the map, top-right buttons | same |
 
-| Action | Keyboard | Touch |
-|---|---|---|
-| Steer | `A` / `D` (centres when released) | The wheel, bottom left. It holds its angle; double-tap to centre |
-| Mainsheet | `W` trim in, `S` ease | The lever, bottom right |
-| Autopilot | `P` Auto/Standby, `O` Wind, `[` `]` one degree, `Shift` for ten | The keypad. Grabbing the wheel disengages it |
-| Leave or take the helm, climb aboard | `E` | The action button |
-| Walk, run, jump | `W A S D`, `Shift`, `Space` | Drag on the left (to the edge to run), Jump |
-| Chart range, chart, hide HUD, logbook | click the chart, `M`, `H`, `Esc` | tap the chart, top-right buttons |
-
-The autopilot keeps steering when you walk away from the wheel. The logbook holds the sea-state presets, swell, rolling waves, wind, sky, the ship, the island, the laker and settings (graphics quality, haptics, key hints).
+The menu holds the Island Run, the ship, the island and the laker (Play), the
+weather presets, wind and sky (Weather), fine wave control (Waves), settings
+and How to play.
 
 ## How it works
 
@@ -55,6 +75,7 @@ The autopilot keeps steering when you walk away from the wheel. The logbook hold
 | Instruments | `js/ui.js`, `index.html` | Drawn on 2D canvases like marine electronics: a compass tape with wind, autopilot, island and AIS marks; an analogue wind dial with red and green close-hauled sectors, the apparent-wind needle and a true-wind mark; a course-up chartplotter with the island's coast and 5 m line, your track and AIS targets with their closest point of approach; a data bar (boat speed, depth under the keel, heading, true wind, heel, sea height). Alarms for shallow water, grounding, being in irons and AIS collision risk. Values are damped as real displays are. Night (sun below the horizon) turns every instrument red |
 | Autopilot | `js/autopilot.js` | STBY, AUTO (hold a heading) and WIND (hold an angle to the true wind), a PD controller with a slow integral that trims out weather helm. No three.js, tested headless |
 | Phone quality | `js/main.js`, `js/ocean.js`, `js/caustics.js` | On touch devices (or by choice in Settings): render scale capped at 1.5, no MSAA, the largest wave cascade at 64 instead of 128 (CPU ocean 6.3 ms to 2.5 ms a frame on a desktop), a lighter water grid and a 256 caustics map |
+| Island Run | `js/course.js`, `js/main.js`, `js/ui.js` | Six low-poly buoys laid in clear water round the island (searched outward to 14 m depth, plus 70 m), going round whichever way puts buoy 1 ahead of the bow. Each rides the waves; the next has a gold light and a ring the size of its pass radius (35 m for the ship). The marker over it is projected each frame and pins to the screen edge, pointing the way to turn, when it is behind you |
 | Laker | `js/laker.js` | An original Great Lakes bulk freighter built in code from faceted shapes (190 m, pilothouse forward, engine house and funnel aft, 19 hatches, self-unloading boom). She steams at about 11 knots on a lane across your view, 320 m off, and heaves, pitches and rolls from four samples of the same water the boat floats on. Logbook: World, Laker and Send her past. Shows on the chart as an AIS target |
 
 The FFTs run on the CPU (about 5 ms a frame on a laptop). That is deliberate:
